@@ -43,6 +43,7 @@ import re
 import os
 import time
 import hashlib
+import unicodedata
 from collections import defaultdict
 from typing import Any, Dict, Set, Optional, List, Tuple
 from urllib.error import HTTPError, URLError
@@ -53,6 +54,16 @@ from Bio.Blast import NCBIWWW, NCBIXML
 from datetime import datetime
 
 NA = "NA"
+
+
+def parse_compound_roles(compound_type: str) -> Set[str]:
+    """Parse one or more non-exclusive compound roles from a table cell."""
+    return {
+        role.strip().lower()
+        for role in re.split(r"[/,;|]+", compound_type or "")
+        if role.strip().lower() in {"donor", "acceptor", "product"}
+    }
+
 
 # =============================================================================
 # Define the data model classes
@@ -83,10 +94,13 @@ class Compound:
         self._smiles_verified = bool(smiles_verified and self.smiles != NA)
         self.aromatic = aromatic
         self.aliphatic = aliphatic
-        # Set role flags based on compound_type (case-insensitive)
-        self.is_donor = compound_type.strip().lower() == "donor"
-        self.is_acceptor = compound_type.strip().lower() == "acceptor"
-        self.is_product = compound_type.strip().lower() == "product"
+        # A compound may have more than one non-exclusive role. Accept the
+        # slash-separated notation used by curation tables as well as
+        # the historical single-role values.
+        compound_roles = parse_compound_roles(compound_type)
+        self.is_donor = "donor" in compound_roles
+        self.is_acceptor = "acceptor" in compound_roles
+        self.is_product = "product" in compound_roles
         self.compound_notes = compound_notes
         self.verified_by = verified_by
         self.row_index = row_index if row_index else set()
@@ -104,11 +118,10 @@ class Compound:
 
     def update_role(self, compound_type: str):
         """Update role flags (donor/acceptor) based on compound_type string."""
-        stype = compound_type.strip().lower()
-        if stype == "donor":
-            self.is_donor = True
-        elif stype == "acceptor":
-            self.is_acceptor = True
+        compound_roles = parse_compound_roles(compound_type)
+        self.is_donor = self.is_donor or "donor" in compound_roles
+        self.is_acceptor = self.is_acceptor or "acceptor" in compound_roles
+        self.is_product = self.is_product or "product" in compound_roles
 
     def update_smiles(self, smiles: str, is_verified: bool = False):
         """Update the stored SMILES, preferring verified values when available."""
@@ -144,7 +157,7 @@ class Compound:
         """Return a dictionary representation for JSON export."""
         return {
             "canonical_name": self.canonical_name,
-            "alternative_names": list(self.alternative_names),
+            "alternative_names": sorted(self.alternative_names),
             "inchi_key": self.inchi_key,
             "pubchem_id": self.pubchem_id,
             "chebi_id": self.chebi_id,
@@ -156,7 +169,7 @@ class Compound:
             "is_product": self.is_product,
             "compound_notes": self.compound_notes,
             "verified_by": self.verified_by,
-            "row_index": list(self.row_index),
+            "row_index": sorted(self.row_index),
             "npclassifier": self.npclassifier
         }
 
@@ -324,10 +337,32 @@ def reuse_npclassifier_annotations(
     return reused
 
 
+def qualify_enzyme_name(common_name: str, organism: str) -> str:
+    """Supply the established Gsss_ prefix when it is absent from the input.
+
+    Existing qualified names and source abbreviations are preserved verbatim.
+    Incomplete species are reported, never replaced with invented taxonomy.
+    """
+    name = sanitize_string(common_name)
+    if re.match(r"^[A-Z][a-z]{3}_", name):
+        return name
+    tokens = normalize_binomial(organism).split()
+    if len(tokens) != 2 or tokens[1].lower() in {"sp.", "spp.", "sp", "spp", "cf.", "aff."}:
+        print(f"Warning: cannot derive species prefix for {name!r} from {organism!r}; "
+              "retaining the source name pending curation.", file=sys.stderr)
+        return name
+    genus, species = tokens
+    if not genus.isalpha() or not species.isalpha() or len(species) < 3:
+        print(f"Warning: cannot derive species prefix for {name!r} from {organism!r}; "
+              "retaining the source name pending curation.", file=sys.stderr)
+        return name
+    return f"{genus[0].upper()}{species[:3].lower()}_{name}"
+
+
 class Enzyme:
     """
     Represents an enzyme with its identifying information. The unique enzyme id is computed as
-    <ENZYME_COMMON_NAME>_<GENBANK_PROT> (or using SWISSPROT_ID/UNIPROT_ID/ALT_ID/GENBANK_NUC/NA as fallbacks). The original row
+    <Gsss>_<ENZYME_COMMON_NAME>_<GENBANK_PROT> (or using SWISSPROT_ID/UNIPROT_ID/ALT_ID/GENBANK_NUC/NA as fallbacks). Existing Gsss prefixes are retained. The original row
     INDEX values are stored in row_index for traceability.
     """
     def __init__(self, common_name: str = NA, full_name: str = NA, organism: str = NA,
@@ -336,11 +371,11 @@ class Enzyme:
                  additional_metadata: Optional[Dict[str, str]] = None,
                  initial_row_index: str = NA,
                  manual_seq: bool = False):
-        self.common_name = common_name
+        self.common_name = qualify_enzyme_name(common_name, organism)
         self.full_name = full_name
         self.organism = organism
         self.citations = []
-        if citation and citation.get("DOI", NA) != NA:
+        if citation and any(sanitize_string(citation.get(k)) != NA for k in ("DOI", "TITLE", "PMID")):
             self.citations.append({
                 "DOI": citation.get("DOI", NA),
                 "TITLE": citation.get("TITLE", NA),
@@ -389,13 +424,16 @@ class Enzyme:
             "common_name": self.common_name,
             "full_name": self.full_name,
             "organism": self.organism,
-            "citations": [ {**cit, "row_index": list(cit["row_index"])} for cit in self.citations ],
+            "citations": [
+                {**cit, "row_index": sorted(cit["row_index"])}
+                for cit in sorted(self.citations, key=lambda c: (c["DOI"], c["TITLE"], c["PMID"]))
+            ],
             "sequence_ids": self.sequence_ids,
             "additional_metadata": self.additional_metadata,
             "orthology_data": self.orthology_data,  # New line added
-            "row_index": list(self.row_index),
-            "reactions": [rxn.row_index for rxn in self.reactions],
-            "associated_compounds": [comp.canonical_name for comp in self.associated_compounds],
+            "row_index": sorted(self.row_index),
+            "reactions": sorted(rxn.row_index for rxn in self.reactions),
+            "associated_compounds": sorted(comp.canonical_name for comp in self.associated_compounds),
             "manual_seq": self.manual_seq,
             "alt_enzyme_id": self.alt_enzyme_id,
             "fasta_id": self.fasta_id
@@ -431,10 +469,10 @@ class Reaction:
         return {
             "reaction_index": self.row_index,
             "enzyme_id": self.enzyme.enzyme_id,
-            "substrates": [comp.canonical_name for comp in self.substrates],
-            "donors": [comp.canonical_name for comp in self.donors],
-            "acceptors": [comp.canonical_name for comp in self.acceptors],
-            "products": [comp.canonical_name for comp in self.products],
+            "substrates": sorted(comp.canonical_name for comp in self.substrates),
+            "donors": sorted(comp.canonical_name for comp in self.donors),
+            "acceptors": sorted(comp.canonical_name for comp in self.acceptors),
+            "products": sorted(comp.canonical_name for comp in self.products),
             "reaction_metadata": self.reaction_metadata,
             "rhea_id": self.rhea_id,
             "reaction_specific_id": self.reaction_specific_id
@@ -523,6 +561,7 @@ def import_substrate_file(filename: str) -> Tuple[Dict[str, Compound], Dict[str,
     """
     compound_registry: Dict[str, Compound] = {}
     name_lookup: Dict[str, Compound] = {}
+    alias_rows: Dict[str, Set[str]] = defaultdict(set)
 
     try:
         with open(filename, newline="", encoding="utf-8-sig", errors="replace") as tsvfile:
@@ -554,6 +593,8 @@ def import_substrate_file(filename: str) -> Tuple[Dict[str, Compound], Dict[str,
                     chebi_field = chebi_field.split("CHEBI:", 1)[1]
                 chebi_id = sanitize_string(chebi_field, default=NA)
                 row_id = get_sanitized_value(row, "ROW_ID")
+                for name in names_list:
+                    alias_rows[name.lower()].add(row_id)
                 comp = Compound(
                     canonical_name=canonical,
                     alternative_names=alternative_names,
@@ -586,6 +627,10 @@ def import_substrate_file(filename: str) -> Tuple[Dict[str, Compound], Dict[str,
     except Exception as e:
         print(f"Error reading substrate file {filename}: {e}")
         sys.exit(1)
+    for alias, source_rows in sorted(alias_rows.items()):
+        if len(source_rows) > 1:
+            print(f"Warning: compound alias {alias!r} occurs in multiple source rows: "
+                  f"{', '.join(sorted(source_rows))}; review the compound table.", file=sys.stderr)
     return compound_registry, name_lookup
 
 # =============================================================================
@@ -676,6 +721,43 @@ def validate_species_kingdoms(species_kingdoms: Dict[Tuple[str, str], Set[str]],
     return errors, warnings
 
 
+def merge_enzyme_metadata(enzyme: Enzyme, incoming: Enzyme, row_index: str) -> None:
+    """Fill absent annotations without changing ID grouping or field types.
+
+    Conflicting supplied values retain the established first-row behavior and
+    are made visible in the build log with the source rows needed for review.
+    """
+    def merge(target, source):
+        for field, value in source.items():
+            if value in (None, "", NA):
+                continue
+            old = target.get(field, NA)
+            if old in (None, "", NA):
+                target[field] = value
+            elif old != value:
+                print(f"Warning: enzyme {enzyme.enzyme_id!r}, source row {row_index}: "
+                      f"conflicting {field}={value!r}; retaining {old!r} "
+                      f"from earlier rows {', '.join(sorted(enzyme.row_index))}.", file=sys.stderr)
+
+    merge(enzyme.sequence_ids, incoming.sequence_ids)
+    merge(enzyme.additional_metadata, incoming.additional_metadata)
+    names = {"organism": enzyme.organism, "full_name": enzyme.full_name}
+    merge(names, {"organism": incoming.organism, "full_name": incoming.full_name})
+    enzyme.organism, enzyme.full_name = names["organism"], names["full_name"]
+
+
+def rename_enzyme(enzyme_registry: Dict[str, Enzyme], enzyme: Enzyme, new_id: str) -> None:
+    """Rekey after sequence resolution without overwriting another enzyme."""
+    if new_id in enzyme_registry and enzyme_registry[new_id] is not enzyme:
+        raise ValueError(f"Sequence resolution would overwrite enzyme {new_id!r} "
+                         f"while renaming {enzyme.enzyme_id!r}; curate the conflicting records.")
+    old_id = enzyme.enzyme_id
+    if new_id != old_id:
+        del enzyme_registry[old_id]
+        enzyme_registry[new_id] = enzyme
+        enzyme.enzyme_id = new_id
+
+
 def ingest_enzyme_record(record: Dict[str, str],
                            enzyme_registry: Dict[str, Enzyme],
                            compound_registry: Dict[str, Compound],
@@ -716,23 +798,13 @@ def ingest_enzyme_record(record: Dict[str, str],
     manual_seq_val = get_sanitized_value(record, "MANUAL_SEQUENCE", default="0").lower()
     manual_seq = manual_seq_val in {"1", "true", "yes"}
 
-    if sequence_ids.get("GENBANK_PROT", NA) != NA:
-        unique_id = f"{common_name}_{sequence_ids.get('GENBANK_PROT')}"
-    elif sequence_ids.get("SWISSPROT_ID", NA) != NA:
-        unique_id = f"{common_name}_{sequence_ids.get('SWISSPROT_ID')}"
-    elif sequence_ids.get("UNIPROT_ID", NA) != NA:
-        unique_id = f"{common_name}_{sequence_ids.get('UNIPROT_ID')}"
-    elif sequence_ids.get("ALT_ID", NA) != NA:
-        unique_id = f"{common_name}_{sequence_ids.get('ALT_ID')}"
-    elif sequence_ids.get("GENBANK_NUC", NA) != NA:
-        unique_id = f"{common_name}_{sequence_ids.get('GENBANK_NUC')}"
-    else:
-        unique_id = f"{common_name}_NA"
-
-    unique_id = sanitize_string(unique_id)
+    candidate = Enzyme(common_name, full_name, organism, citation, sequence_ids,
+                       additional_metadata, initial_row_index=row_index, manual_seq=manual_seq)
+    unique_id = candidate.enzyme_id
 
     if unique_id in enzyme_registry:
         enzyme = enzyme_registry[unique_id]
+        merge_enzyme_metadata(enzyme, candidate, row_index)
         enzyme.row_index.add(row_index)
         updated = False
         for cit in enzyme.citations:
@@ -740,7 +812,7 @@ def ingest_enzyme_record(record: Dict[str, str],
                 cit["row_index"].add(row_index)
                 updated = True
                 break
-        if not updated and citation.get("DOI", NA) != NA:
+        if not updated and any(value != NA for value in citation.values()):
             enzyme.citations.append({
                 "DOI": citation.get("DOI", NA),
                 "TITLE": citation.get("TITLE", NA),
@@ -748,10 +820,8 @@ def ingest_enzyme_record(record: Dict[str, str],
                 "row_index": {row_index}
             })
     else:
-        enzyme = Enzyme(common_name, full_name, organism,
-                        citation, sequence_ids, additional_metadata,
-                        initial_row_index=row_index,
-                        manual_seq=manual_seq)
+        enzyme = candidate
+        enzyme.enzyme_id = unique_id
         enzyme_registry[unique_id] = enzyme
 
     rhea_id = get_sanitized_value(record, "RHEA_ID")
@@ -837,10 +907,10 @@ def export_data(enzyme_registry: Dict[str, Enzyme],
     }
     try:
         with open(filename, "w") as f:
-            json.dump(data, f, indent=2)
+            json.dump(data, f, indent=2, sort_keys=True)
         print(f"Data successfully exported to {filename}")
-    except Exception as e:
-        print(f"Error exporting data to {filename}: {e}")
+    except OSError as e:
+        raise OSError(f"Error exporting data to {filename}: {e}") from e
 
 def update_fasta_ids(enzyme_registry: Dict[str, Enzyme], header_mapping: Dict[str, str]) -> None:
     """
@@ -878,14 +948,14 @@ def reuse_fasta_ids_from_database(
 
 def sanitize_string(value: Optional[str], default: str = NA) -> str:
     """
-    Strip surrounding whitespace, drop non-ASCII characters, and normalize blank entries.
+    Strip surrounding whitespace, normalize Unicode, and normalize blank entries.
+
+    Greek stereochemical prefixes, linkage arrows, and other non-ASCII
+    characters are meaningful in compound names and must not be discarded.
     """
     if value is None:
         return default
-    cleaned = str(value).strip()
-    if not cleaned:
-        return default
-    cleaned = cleaned.encode("ascii", "ignore").decode("ascii")
+    cleaned = unicodedata.normalize("NFC", str(value).strip())
     if not cleaned:
         return default
     return cleaned
@@ -914,8 +984,8 @@ def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta
                                 failed_log: str = "failed_seq_fetches.log") -> None:
     """
     Fetch FASTA sequences for enzymes using only the GENBANK_PROT accession.
-    When a sequence is successfully fetched, update the GENBANK_PROT field with the refined accession,
-    and recompute enzyme_id and fasta_id accordingly.
+    When a sequence is successfully fetched, update GENBANK_PROT, enzyme_id,
+    and fasta_id using the established species/name/accession convention.
     Manual sequences are eligible once a GENBANK_PROT accession has been assigned.
     Enzymes already satisfied from --seq_cache are skipped, so only genuinely
     new records cost a network round-trip. Appends to output_fasta, which main()
@@ -924,7 +994,7 @@ def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta
     Entrez.email = email
     os.makedirs(os.path.dirname(failed_log) or ".", exist_ok=True)
     with open(output_fasta, "a") as outfile, open(failed_log, "w") as logf:
-        for enzyme in enzyme_registry.values():
+        for enzyme in list(enzyme_registry.values()):
             # Skip anything already satisfied from the sequence cache.
             if enzyme.fasta_id != NA:
                 continue
@@ -955,9 +1025,9 @@ def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta
             if result:
                 # Update the enzyme's GENBANK_PROT with the refined accession.
                 refined_accession = candidate
+                rename_enzyme(enzyme_registry, enzyme,
+                              sanitize_string(f"{enzyme.common_name}_{refined_accession}"))
                 enzyme.sequence_ids["GENBANK_PROT"] = refined_accession
-                # Recompute enzyme_id and update fasta_id accordingly.
-                enzyme.enzyme_id = sanitize_string(f"{enzyme.common_name}_{refined_accession}")
                 enzyme.fasta_id = enzyme.enzyme_id
                 # Update FASTA header to match the new enzyme_id.
                 lines = result.splitlines()
@@ -1153,7 +1223,6 @@ def resolve_accessions_via_blast(enzyme_registry: Dict[str, Enzyme],
         return
 
     Entrez.email = email
-    registry_keys = {id(enzyme): key for key, enzyme in enzyme_registry.items()}
     resolved_count = 0
     unresolved: List[str] = []
 
@@ -1217,18 +1286,12 @@ def resolve_accessions_via_blast(enzyme_registry: Dict[str, Enzyme],
 
         if accession:
             old_id = enzyme.enzyme_id
+            rename_enzyme(enzyme_registry, enzyme,
+                          sanitize_string(f"{enzyme.common_name}_{accession}"))
             if enzyme.alt_enzyme_id == NA:
                 enzyme.alt_enzyme_id = old_id
             enzyme.sequence_ids["GENBANK_PROT"] = accession
-            enzyme.enzyme_id = sanitize_string(f"{enzyme.common_name}_{accession}")
             enzyme.fasta_id = NA
-
-            old_key = registry_keys.get(id(enzyme), old_id)
-            if old_key != enzyme.enzyme_id:
-                enzyme_registry[enzyme.enzyme_id] = enzyme
-                if old_key in enzyme_registry:
-                    del enzyme_registry[old_key]
-                registry_keys[id(enzyme)] = enzyme.enzyme_id
 
             resolved_count += 1
             print(f"Resolved manual enzyme {old_id} to accession {accession} ({enzyme.enzyme_id}).")
@@ -1506,6 +1569,14 @@ def main():
         ),
     )
     parser.add_argument(
+        "--skip_npclassifier",
+        action="store_true",
+        help=(
+            "Build without NPClassifier network requests. Compounds retain empty "
+            "NPClassifier annotations unless supplied by --npclassifier_cache_db."
+        ),
+    )
+    parser.add_argument(
         "--enzyme_cache_db",
         default="",
         help=(
@@ -1603,8 +1674,11 @@ def main():
             f"{args.npclassifier_cache_db}."
         )
 
-    print("Annotating compounds with NPClassifier...")
-    annotate_compounds_with_npclassifier(compound_registry)
+    if args.skip_npclassifier:
+        print("Skipping NPClassifier annotation (--skip_npclassifier).")
+    else:
+        print("Annotating compounds with NPClassifier...")
+        annotate_compounds_with_npclassifier(compound_registry)
 
     # --- Sequence Processing ---
     # 1. Initialize/clear the final FASTA
@@ -1716,6 +1790,7 @@ def main():
                 ('activity_file', args.activity_file),
                 ('seq_cache', args.seq_cache or NA),
                 ('npclassifier_cache_db', args.npclassifier_cache_db or NA),
+                ('skip_npclassifier', str(args.skip_npclassifier)),
                 ('enzyme_cache_db', args.enzyme_cache_db or NA)
             ],
             'output': [
@@ -1726,7 +1801,7 @@ def main():
             'seq_cache_misses': cache_misses
         }
         with open(args.output_db, 'w') as jf:
-            json.dump(db, jf, indent=2)
+            json.dump(db, jf, indent=2, sort_keys=True)
     except Exception as e:
         print(f"Warning: failed to write process metadata: {e}")
 

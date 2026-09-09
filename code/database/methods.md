@@ -56,6 +56,47 @@ Add `--fetch_seqs --ncbi_email <email>` for NCBI sequence retrieval. Use
 curated sequences, and `--merge_seqs` with a tracked merge log when duplicate
 sequence names require an irreproducible human choice.
 
+## Established identifiers and compatible ingestion fixes
+
+Enzyme IDs retain `<Gsss>_<enzyme abbreviation>_<priority identifier>`.
+`Gsss` is the first letter of the genus and first three letters of the species,
+for example `Arac_HPT1` or `Sreb_UGT75L21`. Existing qualified names are used as
+supplied. When a table supplies an unqualified name, the builder adds the prefix
+from SPECIES while retaining the source abbreviation. It does not infer whether
+an abbreviation's existing short prefix (such as `Ak`) should be removed.
+
+The unchanged accession priority is GENBANK_PROT, SWISSPROT_ID, UNIPROT_ID,
+ALT_ID, GENBANK_NUC, then `NA`. The `_NA` suffix remains the compact indication
+that no linked identifier was supplied. Incomplete species names are logged for
+curation and retain their unqualified source name; no taxon code is invented.
+
+Rows continue to group by that ID. Metadata differences and publication changes
+do not create new IDs. Missing scalar annotations can be filled from later rows;
+conflicting supplied values retain the earlier value and produce a warning with
+source rows. Four-character species codes can collide and do not replace taxonomy
+validation. Neither these collisions nor generic enzyme names are silently
+resolved using hashes or extra records.
+
+Sequence fetching and manual BLAST resolution update the accession-based ID as
+before. The registry and FASTA are now rekeyed together; a collision with another
+enzyme fails explicitly instead of overwriting it. Manual resolution retains the
+previous ID in `alt_enzyme_id`.
+
+Citations are retained when any of DOI, title, or PMID is present. Compound alias
+collisions are reported with source rows. Unicode names, nonexclusive compound
+roles, and offline NPClassifier skipping are supported. JSON field types,
+missing-participant `NA` representation, activity INDEX values, and source fields
+retain their established format. Sorting JSON keys and set-derived lists removes
+hash-order noise without changing the schema.
+
+Run the focused generic checks with:
+
+```bash
+python -m pytest -q code/tests/test_database_build.py \
+  code/tests/test_database_information_preservation.py \
+  code/tests/test_template_database_build.py
+```
+
 ## Maintenance utilities
 
 Use `update_funczyme_database.py` for small, approval-driven curation fixes.

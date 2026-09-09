@@ -115,3 +115,18 @@ def test_curation_and_membership_provenance_are_retained():
     assert reaction.reaction_metadata["SOURCE_DATASET"] == "example dataset"
     assert reaction.reaction_metadata["CURATION_STATUS"] == "reviewed"
     assert reaction.reaction_metadata["CURATED_BY"] == "AB"
+
+
+def test_compound_roles_can_be_nonexclusive():
+    compound = build.Compound("glucose", compound_type="DONOR/ACCEPTOR")
+
+    assert compound.is_donor
+    assert compound.is_acceptor
+    assert not compound.is_product
+
+    compound.update_role("product")
+    assert compound.is_product
+
+
+def test_compound_name_sanitization_preserves_chemical_unicode():
+    assert build.sanitize_string("  β-ionol (1→6)  ") == "β-ionol (1→6)"
