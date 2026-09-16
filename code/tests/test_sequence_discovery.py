@@ -52,6 +52,7 @@ def test_symbols_include_locus_and_ugt_alias_without_generic_search():
     assert {'At2g36800','AtUGT73C5','UGT73C5'}<=set(symbols(e))
     assert 'SALK_12345' not in symbols(e)
     assert exact_symbol({'name':'UGT73C50'},['UGT73C5'])==[]
+    assert 'CYP98A3' in symbols(Enzyme('AtCYP98A3',organism='Arabidopsis thaliana'))
 
 
 def test_real_gene_abbreviations_without_digits_are_searchable():

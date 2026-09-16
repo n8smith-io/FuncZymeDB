@@ -36,7 +36,9 @@ def symbols(enzyme):
             if accession_candidates({'ALT_ID':token})[0] or re.search(r'^(?:SALK|SAIL|pET|pGEX)',token,re.I):
                 continue
             found.add(token)
-            match=re.search(r'UGT\d+[A-Za-z]+\d+[A-Za-z]?',token,re.I)
+            # Standard family symbols such as UGT73C5 or CYP98A3 can be
+            # embedded in a species-prefixed name or a construct label.
+            match=re.search(r'[A-Z]{2,}\d+[A-Z]+\d+[A-Z]?',token)
             if match:found.add(match.group())
     return sorted(found)
 
