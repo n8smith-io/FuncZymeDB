@@ -75,6 +75,21 @@ def audit(activity, database, fasta, sequence_report=None):
             sequence = by_fasta.get(enzymes[r['enzyme_id']]['fasta_id'], '')
             if hashlib.sha256(sequence.encode()).hexdigest() != r['sequence_sha256']:
                 errors.append(f'sequence evidence mismatch: {r["enzyme_id"]}')
+    candidate_files = {r['candidate_fasta'] for r in reports if r.get('candidate_fasta')}
+    candidate_sequences = {}
+    for path in candidate_files:
+        if not Path(path).exists():
+            errors.append(f'missing candidate FASTA: {path}')
+            continue
+        records = list(SeqIO.parse(path, 'fasta'))
+        if len({r.id for r in records}) != len(records):
+            errors.append(f'duplicate candidate identifiers: {path}')
+        candidate_sequences.update({r.id: str(r.seq) for r in records})
+    for r in reports:
+        for c in r.get('candidates', []):
+            sequence = candidate_sequences.get(c['candidate_fasta_id'], '')
+            if not sequence or hashlib.sha256(sequence.encode()).hexdigest() != c['sequence_sha256']:
+                errors.append(f'candidate evidence mismatch: {r["enzyme_id"]}/{c["candidate_fasta_id"]}')
     duplicates = defaultdict(list)
     for r in rows:
         duplicates[tuple(r.get(k,'').strip().casefold() for k in ('TITLE','DOI','SPECIES','ENZYME_COMMON_NAME','SUBSTRATE','PRODUCT'))].append(r['INDEX'])
@@ -84,6 +99,8 @@ def audit(activity, database, fasta, sequence_report=None):
                    reactions_with_sequence=sum(enzymes[r['enzyme_id']]['fasta_id'] != 'NA' for r in reactions.values()),
                    structural_errors=len(errors), issue_counts=dict(Counter(i['kind'] for i in issues)),
                    resolution_status=dict(Counter(r['status'] for r in reports)),
+                   enzymes_with_retrieved_candidates=sum(bool(r.get('candidate_count')) for r in reports),
+                   candidate_fasta_entries=len(candidate_sequences),
                    duplicate_candidate_groups=sum(len(v)>1 for v in duplicates.values()),
                    compounds_without_chemical_identifiers=sum(not any(present(c[k]) for k in ('smiles','pubchem_id','inchi_key','chebi_id')) for name,c in compounds.items() if name!='NA'),
                    missing_source_fields={k:sum(not present(r.get(k)) for r in rows) for k in ('SPECIES','ENZYME_COMMON_NAME','ENZYME_FULL_NAME','SUBSTRATE','PRODUCT')})

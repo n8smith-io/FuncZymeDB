@@ -984,7 +984,7 @@ def get_sanitized_value(row: Dict[str, str], key: str, default: str = NA) -> str
 
 def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta: str, email: str, db: str,
                                 failed_log: str = "failed_seq_fetches.log", cache_dir: str = "",
-                                report_path: str = "") -> None:
+                                report_path: str = "", discover: bool = False, species_aliases: str = "") -> None:
     """Resolve source accessions to organism-checked proteins, preserving IDs."""
     from sequence_retrieval import fetch_validated_sequences
     if db != "protein":
@@ -994,7 +994,8 @@ def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta
     reports = fetch_validated_sequences(
         enzyme_registry, output_fasta, email,
         cache_dir or os.path.join(directory, "sequence_records"),
-        report_path or os.path.join(directory, "sequence_resolution.json"))
+        report_path or os.path.join(directory, "sequence_resolution.json"),
+        discover=discover, species_aliases=species_aliases)
     with open(failed_log, "w") as handle:
         for report in reports:
             if report["status"] not in {"resolved", "existing_sequence"}:
@@ -1501,6 +1502,10 @@ def main():
                         help="Persistent validated remote-record cache, reusable across cohorts.")
     parser.add_argument("--sequence_report", default="",
                         help="Sequence resolution JSON (default: beside output_db).")
+    parser.add_argument("--discover_sequences", action="store_true",
+                        help="Search exact gene/locus names in UniProt and NCBI for unresolved enzymes.")
+    parser.add_argument("--species_aliases", default="",
+                        help="Curated SOURCE_NAME/ACCEPTED_NAME/EVIDENCE TSV for species synonyms.")
     # Arguments for integrating manually gathered sequences
     parser.add_argument("--manual_fasta", type=str, default="",
                         help="Path to manually constructed FASTA file for enzymes with manual_seq True.")
@@ -1560,7 +1565,7 @@ def main():
         output_paths.append(args.sequence_report)
     outputs = {os.path.realpath(p) for p in output_paths}
     inputs = [args.compound_file, args.activity_file, args.seq_cache, args.manual_fasta,
-              args.enzyme_cache_db, args.npclassifier_cache_db]
+              args.enzyme_cache_db, args.npclassifier_cache_db, args.species_aliases]
     if len(outputs) != len(output_paths) or any(os.path.realpath(p) in outputs for p in inputs if p):
         parser.error("Output paths must be distinct from one another and all input/cache files")
     for path in (args.output_db, args.output_fasta, args.sequence_report):
@@ -1737,7 +1742,8 @@ def main():
             args.seq_db,
             failed_log=os.path.join(os.path.dirname(args.output_db) or ".", "failed_seq_fetches.log"),
             cache_dir=args.sequence_record_cache,
-            report_path=args.sequence_report
+            report_path=args.sequence_report,
+            discover=args.discover_sequences, species_aliases=args.species_aliases
         )
 
     # 6. Append any remaining manual sequences to the FASTA and assign fasta_id
@@ -1777,6 +1783,8 @@ def main():
                 ('activity_file', args.activity_file),
                 ('seq_cache', args.seq_cache or NA),
                 ('fetch_seqs', str(args.fetch_seqs)),
+                ('discover_sequences', str(args.discover_sequences)),
+                ('species_aliases', args.species_aliases or NA),
                 ('sequence_record_cache', args.sequence_record_cache or NA),
                 ('sequence_report', args.sequence_report or NA),
                 ('npclassifier_cache_db', args.npclassifier_cache_db or NA),

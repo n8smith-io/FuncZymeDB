@@ -13,6 +13,13 @@ from Bio.SeqRecord import SeqRecord
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'database'))
 import sequence_retrieval as sr
 import build_funczyme_database as build
+from sequence_discovery import DiscoveryClient
+
+@pytest.fixture(autouse=True)
+def taxonomy_is_offline(monkeypatch):
+    monkeypatch.setattr(DiscoveryClient, 'organism_evidence',
+                        lambda self, source, returned: dict(matches=bool(sr.binomial(source)) and
+                            sr.binomial(source)==sr.binomial(returned),method='test_binomial'))
 
 
 def remote(sequence='MTEST', organism='Genus species', accession='ABC12345.2'):
@@ -55,9 +62,9 @@ def test_validated_result_preserves_source_id_and_fills_missing_name(tmp_path, m
 
 @pytest.mark.parametrize('response,status', [
     (remote(organism='Other species'), 'organism_mismatch'),
-    (remote(sequence='MTEST*BAD'), 'invalid_protein_sequence'),
-    (dict(records=[]), 'no_translated_cds'),
-    (dict(records=remote()['records']+remote(sequence='MOTHER')['records']), 'ambiguous_cds'),
+    (remote(sequence='MTEST*BAD'), 'no_usable_translation'),
+    (dict(records=[]), 'no_usable_translation'),
+    (dict(records=remote()['records']+remote(sequence='MOTHER')['records']), 'ambiguous_candidate_sequences'),
     (dict(records=[], error='HTTPError: 404'), 'fetch_error'),
 ])
 def test_rejects_unusable_or_conflicting_responses(tmp_path, monkeypatch, response, status):
@@ -71,14 +78,14 @@ def test_rejects_unusable_or_conflicting_responses(tmp_path, monkeypatch, respon
 def test_mutants_do_not_get_reference_sequences(tmp_path, monkeypatch, name):
     report, fasta, calls = resolve(tmp_path, monkeypatch, enzyme(name=name), remote())
     assert report['status'] == 'variant_requires_curated_sequence'
-    assert fasta == '' and calls == []
+    assert fasta == '' and calls
 
 
-def test_multi_accession_cell_is_not_concatenated_or_arbitrarily_selected(tmp_path, monkeypatch):
+def test_multiple_accessions_with_identical_sequences_are_resolved(tmp_path, monkeypatch):
     e = enzyme(GENBANK_PROT='AAB81682.1, AAB81683.1')
     report, fasta, calls = resolve(tmp_path, monkeypatch, e, remote())
-    assert report['status'] == 'ambiguous_accession_cell'
-    assert not fasta and not calls
+    assert report['status'] == 'resolved'
+    assert 'MTEST' in fasta and len(calls)==2
 
 
 def test_missing_species_does_not_pass_validation(tmp_path, monkeypatch):
@@ -125,7 +132,7 @@ def test_conflicting_identifiers_do_not_silently_choose_a_sequence(tmp_path, mon
     e = enzyme(GENBANK_PROT='ABC12345', UNIPROT_ID='Q9M156')
     monkeypatch.setattr(sr.SequenceClient, 'fetch', lambda self, key: remote(sequence='MTEST' if key[0] == 'protein' else 'MOTHER'))
     report = sr.fetch_validated_sequences({e.enzyme_id:e}, str(tmp_path/'seq.fa'), 'test@example.org', tmp_path/'cache', tmp_path/'report.json')[0]
-    assert report['status'] == 'conflicting_accession_evidence'
+    assert report['status'] == 'ambiguous_candidate_sequences'
     assert e.fasta_id == 'NA'
 
 
@@ -145,11 +152,11 @@ def test_normalized_name_collision_is_explicit():
         build.ingest_enzyme_record({**row, 'INDEX':'2', 'ENZYME_COMMON_NAME':'GT_I'}, enzymes, compounds, lookup, logs)
 
 
-def test_later_source_accession_conflict_blocks_assignment(tmp_path, monkeypatch):
+def test_later_source_accessions_can_resolve_to_identical_sequences(tmp_path, monkeypatch):
     e = enzyme()
     build.merge_enzyme_metadata(e, enzyme(GENBANK_PROT='ABC54321'), '2')
     report, fasta, _ = resolve(tmp_path, monkeypatch, e, remote())
-    assert report['status'] == 'conflicting_source_accessions' and not fasta
+    assert report['status'] == 'resolved' and 'MTEST' in fasta
 
 
 def test_gene_ids_are_not_misread_as_protein_accessions():

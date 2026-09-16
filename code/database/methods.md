@@ -88,44 +88,59 @@ preserves source IDs; returned versions are recorded in the resolution report.
 
 ### Sequence evidence and unresolved records
 
-Retrieval classifies complete accession tokens by syntax, even when a source
-puts a protein accession in a nucleotide or UniProt column. Semicolon/comma cells
-with one accession and gene aliases are supported; multiple accessions in the
-selected cell require review. Lookup priority is protein, Swiss-Prot, UniProt,
-nucleotide, then recognizable ALT_ID accessions. Gene symbols are not searched
-as if they were accessions. Missing underscores in reserved RefSeq prefixes
-(e.g. `NM121711`) are repaired before validating the returned record. A `.pro`
-export suffix is removed. Dotted UniProt version strings are left for historical
-sequence review, never reinterpreted as nucleotide accessions. Explicit GenBank
-versions are never changed to guessed `.1`
-versions. UniProt isoforms require an isoform-specific curated sequence.
+Retrieval classifies complete accession tokens by syntax, even in mislabeled
+columns. All accessions in a cell and later conflicting source rows are attempted.
+Source string differences do not block retrieval: versions, nucleotide translations,
+and UniProt records may resolve to the same protein. Missing RefSeq underscores
+and `.pro` export suffixes are repaired; explicit accession versions are not guessed.
+Dotted UniProt version strings still need historical sequence review.
 
-NCBI protein GenBank records and UniProt JSON provide sequence and organism
-evidence. Nucleotide records contribute annotated CDS translations only. More
-than one distinct translated CDS is unresolved. Organism comparison uses the
-first two scientific-name words, ignoring the hybrid cross marker and case;
-synonyms are deliberately flagged for review. This is a binomial check, not
-strain/subspecies identity or enzyme-family validation. Different sequences or
-organisms across successfully fetched unambiguous identifiers are withheld.
-Merged source-organism conflicts are withheld too. Recognizable named mutants,
-variants, truncations, and fusions require manually curated sequences; a reference
-accession alone does not establish the assay construct's sequence.
+Organism strings are evidence, not a literal equality requirement. A binomial
+match is accepted directly; otherwise the resolver consults NCBI Taxonomy's
+scientific synonyms/equivalent names for the returned organism. Additional
+curator-confirmed equivalences can be supplied with `--species_aliases`, a TSV
+containing `SOURCE_NAME`, `ACCEPTED_NAME`, and `EVIDENCE`. Each acceptance records
+its method and source. This does not validate a strain, cultivar, assay construct,
+or family membership. Deprecated extraction taxonomy and match tags must not be
+used to promote accessions or certify identities in an instance's importer.
 
-`sequence_resolution.json` records every enzyme's status, source rows, attempted
-accessions, remote name/organism, returned accession, sequence checksum, response
-checksum, and retrieval time. `failed_seq_fetches.log` includes all unresolved
-enzymes, including those with no supported accession. Missing full names can be
-filled from a validated remote record and are documented in the report; existing
-curated names and source accession fields remain unchanged. These checks do not
-prove that an accession is the enzyme assayed in a paper.
+Use `--discover_sequences` to search gene/locus symbols that are not accessions.
+UniProt exact-gene searches use source SPECIES as an initial search hint and
+retry globally when that search is empty, allowing discovery under changed
+organism names. NCBI Protein name searches provide another route. Search hits
+require an exact gene/name token match and independent taxonomic compatibility
+before assignment; generic words, insertion-line IDs, and arbitrary first hits
+are not accepted. Search queries, empty results, returned records, and taxonomy
+responses are cached with timestamps and checksums. These caches freeze an
+observed search result, not a permanent assertion that no sequence exists.
 
-The persistent record cache stores successful parsed responses and their hashes,
-not failures; failed lookups are retried on subsequent builds. Freeze this cache
-for reproducibility. Requests have bounded timeouts/retries and are throttled to
-less than three per second within one build; run builds sequentially when sharing
-an IP/cache. Curated manual sequences precede fetching. FASTA cache/manual inputs
-are trusted evidence and do not undergo remote organism validation; their status
-is `existing_sequence`. Inputs and outputs cannot share paths.
+A unique sequence shared by eligible candidates can be assigned. If candidates
+differ, a unique exact-name-supported sequence can disambiguate them; competing
+matches remain unresolved. Explicitly named mutants still require the relevant
+assay sequence, but available reference candidates are downloaded for review.
+Multiple CDSs or accession lists are therefore reasons to compare candidates,
+not reasons to skip the lookup entirely.
+
+`sequences.fa` contains assigned sequences. `sequence_candidates.fa`, beside the
+resolution report, retains all usable retrieved candidates, including unresolved
+identities, reference sequences for named variants, and taxonomic discrepancies.
+Candidate IDs are accession-based with a sequence checksum suffix; they do not
+change enzyme IDs. `sequence_resolution.json` links every candidate to source
+rows, lookup method, returned name/organism, taxonomy evidence, and checksum.
+Unresolved assignment does not imply unavailable sequence. Search/service errors
+are distinguished from searches that returned no candidate.
+
+Missing full names may be filled from an assigned record with evidence in the
+report. Source accession fields and existing names remain intact. Exact-name and
+taxonomy support improve assignment but do not independently establish which
+construct a publication assayed. Review contradictions before a training release.
+
+Network failures are retried on subsequent builds. Freeze caches for reproducible
+releases. Requests are bounded and throttled below three per second for NCBI and ten
+per second for UniProt searches, with at most four concurrent requests;
+run builds sequentially when sharing an IP/cache. Manual sequences and trusted
+FASTA caches precede retrieval and are marked `existing_sequence`, without fresh
+remote validation. Inputs and outputs cannot share paths.
 
 The API formats follow [NCBI EFetch documentation](https://www.ncbi.nlm.nih.gov/books/NBK25499/)
 and the [UniProt REST API](https://www.uniprot.org/help/api_queries).
@@ -157,7 +172,8 @@ Run the focused generic checks with:
 ```bash
 python -m pytest -q code/tests/test_database_build.py \
   code/tests/test_database_information_preservation.py \
-  code/tests/test_template_database_build.py code/tests/test_sequence_retrieval.py
+  code/tests/test_template_database_build.py code/tests/test_sequence_retrieval.py \
+  code/tests/test_sequence_discovery.py code/tests/test_database_audit.py
 ```
 
 ## Maintenance utilities
