@@ -322,7 +322,9 @@ def fetch_validated_sequences(enzymes, output_fasta, email, cache_dir, report_pa
             if is_variant:
                 report['status'] = 'variant_requires_curated_sequence'
             elif selected and all(c['method'] != 'source_accession' for c in selected) and (
-                    any('.' in a['requested_accession'] and a['status'] == 'fetch_error' for a in report['attempts']) or
+                    any(a['status'] == 'fetch_error' and ('.' in a['requested_accession'] or
+                        (a['provider'] == 'uniprot' and re.search(r'-\d+$', a['requested_accession'])))
+                        for a in report['attempts']) or
                     any('historical sequence' in item.get('reason', '') for item in unsupported)):
                 # Discovery may retrieve the current gene product without
                 # establishing a specifically requested historical version.

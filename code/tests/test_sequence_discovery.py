@@ -1,6 +1,7 @@
 """Independent taxonomy and candidate discovery; no deprecated FuncFetch labels."""
 import json
 import sys
+import pytest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'database'))
 from sequence_discovery import DiscoveryClient, symbols, exact_symbol
@@ -60,8 +61,9 @@ def test_real_gene_abbreviations_without_digits_are_searchable():
     assert 'F148V' not in symbols(Enzyme('UGT71G1 F148V',organism='Medicago truncatula'))
 
 
-def test_gene_discovery_does_not_substitute_an_unavailable_explicit_version(tmp_path,monkeypatch):
-    e=Enzyme('UGT88A40',organism='Pueraria lobata',sequence_ids={'GENBANK_PROT':'ABC12345.2'})
+@pytest.mark.parametrize('ids', [{'GENBANK_PROT':'ABC12345.2'}, {'UNIPROT_ID':'Q12345-2'}])
+def test_gene_discovery_does_not_substitute_an_unavailable_explicit_version(tmp_path,monkeypatch,ids):
+    e=Enzyme('UGT88A40',organism='Pueraria lobata',sequence_ids=ids)
     monkeypatch.setattr(SequenceClient,'fetch',lambda self,key,**kwargs:dict(error='not found',records=[]))
     monkeypatch.setattr(DiscoveryClient,'uniprot',lambda self,names,organism='':dict(records=[dict(accession='Q12345',sequence='MTEST',name='UGT88A40',organism='Pueraria lobata')]))
     monkeypatch.setattr(DiscoveryClient,'organism_evidence',lambda self,s,r:dict(matches=True))
