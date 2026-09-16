@@ -46,6 +46,14 @@ def accession_candidates(ids):
                 continue
             # Legacy GenBank export uses .pro as a file suffix.
             token = re.sub(r'\.pro$', '', token)
+            # RefSeq prefixes reserve the underscore; spreadsheet exports
+            # sometimes omit it (NM121711). Validate the repaired record too.
+            token = re.sub(r'^([NXYW]P|[NX][MR])(\d+(?:\.\d+)?)$', r'\1_\2', token)
+            base, dot, version = token.rpartition('.')
+            if field in {'UNIPROT_ID', 'SWISSPROT_ID'} and dot and version.isdigit() and UNIPROT.fullmatch(base):
+                unsupported.append({'field': field, 'value': token,
+                                    'reason': 'UniProt version suffix is not an accession; historical sequence requires review'})
+                continue
             provider = ('protein' if PROTEIN.fullmatch(token) else
                         'uniprot' if UNIPROT.fullmatch(token) else
                         'nuccore' if NUCLEOTIDE.fullmatch(token) else None)

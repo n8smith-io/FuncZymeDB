@@ -169,3 +169,10 @@ def test_output_cannot_truncate_its_sequence_cache(tmp_path):
                               '--seq_cache', str(fasta), '--person', 'test'], capture_output=True,text=True)
     assert completed.returncode != 0 and 'distinct' in completed.stderr
     assert fasta.read_text()=='>keep\nMTEST\n'
+
+
+def test_refseq_separator_repaired_but_uniprot_versions_not_reinterpreted():
+    groups, unsupported=sr.accession_candidates(dict(GENBANK_NUC='NM121711',UNIPROT_ID='O23406.2'))
+    assert groups==[('GENBANK_NUC',[('nuccore','NM_121711')])]
+    assert unsupported[0]['value']=='O23406.2'
+    assert 'historical sequence' in unsupported[0]['reason']

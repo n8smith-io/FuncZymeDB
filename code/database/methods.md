@@ -93,7 +93,11 @@ puts a protein accession in a nucleotide or UniProt column. Semicolon/comma cell
 with one accession and gene aliases are supported; multiple accessions in the
 selected cell require review. Lookup priority is protein, Swiss-Prot, UniProt,
 nucleotide, then recognizable ALT_ID accessions. Gene symbols are not searched
-as if they were accessions. Explicit versions are never changed to guessed `.1`
+as if they were accessions. Missing underscores in reserved RefSeq prefixes
+(e.g. `NM121711`) are repaired before validating the returned record. A `.pro`
+export suffix is removed. Dotted UniProt version strings are left for historical
+sequence review, never reinterpreted as nucleotide accessions. Explicit GenBank
+versions are never changed to guessed `.1`
 versions. UniProt isoforms require an isoform-specific curated sequence.
 
 NCBI protein GenBank records and UniProt JSON provide sequence and organism
