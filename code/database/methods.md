@@ -62,10 +62,20 @@ sequence names require an irreproducible human choice.
 
 Enzyme IDs retain `<Gsss>_<enzyme abbreviation>_<priority identifier>`.
 `Gsss` is the first letter of the genus and first three letters of the species,
-for example `Arac_HPT1` or `Sreb_UGT75L21`. Existing qualified names are used as
-supplied. When a table supplies an unqualified name, the builder adds the prefix
-from SPECIES while retaining the source abbreviation. It does not infer whether
-an abbreviation's existing short prefix (such as `Ak`) should be removed.
+for example `Arac_HPT1` or `Sreb_UGT75L21`. Existing four-letter qualifiers are
+retained. A matching two-letter genus/species abbreviation is removed from the
+name body: `JrGGT2` with Juglans regia becomes `Jreg_GGT2`. This requires a
+lowercase species initial and an uppercase/digit remainder; all-uppercase family
+symbols, mismatched prefixes, and locus forms such as `At2g36800` are retained.
+Original names remain in `source_names` and are used for sequence discovery.
+
+Identifier cells are parsed on semicolons, commas, and pipes. Blank and missing
+tokens (`NA`, `N/A`, `None`, `null`, `nan`, case-insensitive) are removed, real
+tokens are deduplicated in source order, and separators become semicolons.
+Slashes and internal whitespace are preserved. `NA;UGT84A74` therefore becomes
+`UGT84A74`; it stays an alternative ID and does not replace the common name.
+`source_annotations` retains each input row's original name and identifier cells.
+This normalization is family-neutral and contains no nomenclature registry rules.
 
 The unchanged accession priority is GENBANK_PROT, SWISSPROT_ID, UNIPROT_ID,
 ALT_ID, GENBANK_NUC, then `NA`. The `_NA` suffix remains the compact indication

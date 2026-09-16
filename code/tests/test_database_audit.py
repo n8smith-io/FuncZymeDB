@@ -31,3 +31,23 @@ def test_audit_detects_sequence_and_provenance_corruption(tmp_path):
     errors=audit_database.audit(activity,database,fasta,report)['errors']
     assert any('sequence evidence mismatch' in error for error in errors)
     assert any('changed reaction evidence' in error for error in errors)
+
+
+def test_audit_accepts_normalization_but_catches_lost_original_cells(tmp_path):
+    row = dict(INDEX='1', SPECIES='Juglans regia', ENZYME_COMMON_NAME='JrGGT2', ALT_ID='NA;UGT84A74')
+    activity = tmp_path/'activity.tsv'
+    with activity.open('w') as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(row), delimiter='\t')
+        writer.writeheader(); writer.writerow(row)
+    enzymes, compounds = {}, {}
+    build.ingest_enzyme_record(row, enzymes, compounds, {}, {k:set() for k in ('SUBSTRATE','DONOR','ACCEPTOR','PRODUCT')})
+    database = tmp_path/'db.json'; fasta = tmp_path/'seq.fa'
+    build.export_data(enzymes, compounds, str(database)); fasta.write_text('')
+    result = audit_database.audit(activity, database, fasta)
+    assert not result['errors']
+    assert not any(i['kind'] == 'merged_source_conflict' for i in result['issues'])
+    db = json.loads(database.read_text())
+    e = next(iter(db['enzymes'].values()))
+    e['source_annotations'][0]['sequence_ids']['ALT_ID'] = 'UGT84A74'
+    database.write_text(json.dumps(db))
+    assert 'changed source annotation: 1/ALT_ID' in audit_database.audit(activity, database, fasta)['errors']

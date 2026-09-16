@@ -5,10 +5,12 @@ import csv
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from Bio import SeqIO
+from enzyme_identifiers import normalize_identifier_cell, IDENTIFIER_FIELDS
 
 
 def present(value):
@@ -37,13 +39,27 @@ def audit(activity, database, fasta, sequence_report=None):
             errors.append(f'source/reaction mismatch: {eid}')
         if e['fasta_id'] != 'NA' and e['fasta_id'] not in by_fasta:
             errors.append(f'missing FASTA sequence: {eid}')
+        if 'source_annotations' in e:
+            annotations = {a['row_index']: a for a in e['source_annotations']}
+            if set(annotations) != set(e['row_index']) or len(annotations) != len(e['source_annotations']):
+                errors.append(f'source annotation rows mismatch: {eid}')
+            for index, annotation in annotations.items():
+                row = source.get(index, {})
+                expected = {'common_name': row.get('ENZYME_COMMON_NAME', '')}
+                actual = {'common_name': annotation.get('common_name'), **annotation.get('sequence_ids', {})}
+                expected.update({k: row.get(k, '') for k in IDENTIFIER_FIELDS})
+                for field, value in expected.items():
+                    value = unicodedata.normalize('NFC', str(value).strip()) or 'NA'
+                    if actual.get(field) != value:
+                        errors.append(f'changed source annotation: {index}/{field}')
         for index in e['row_index']:
             if index not in source or index not in reactions or reactions[index]['enzyme_id'] != eid:
                 errors.append(f'broken enzyme/reaction link: {eid}/{index}')
                 continue
             row = source[index]
             for field, value in {'SPECIES':e['organism'], **e['sequence_ids'], **e['additional_metadata']}.items():
-                if present(row.get(field)) and row[field].strip() != value:
+                expected = normalize_identifier_cell(row.get(field)) if field in IDENTIFIER_FIELDS else row.get(field, '').strip()
+                if present(expected) and expected != value:
                     issues.append(dict(kind='merged_source_conflict', enzyme_id=eid, index=index,
                                        field=field, source=row[field], stored=value))
             if any(present(row.get(k)) for k in ('TITLE','DOI','PMID')) and not any(index in c['row_index'] for c in e['citations']):

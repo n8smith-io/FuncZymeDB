@@ -52,6 +52,7 @@ from urllib.request import Request, urlopen
 from Bio import Entrez
 from Bio.Blast import NCBIWWW, NCBIXML
 from datetime import datetime
+from enzyme_identifiers import normalize_identifier_cell, strip_species_abbreviation
 
 NA = "NA"
 
@@ -340,12 +341,11 @@ def reuse_npclassifier_annotations(
 def qualify_enzyme_name(common_name: str, organism: str) -> str:
     """Supply the established Gsss_ prefix when it is absent from the input.
 
-    Existing qualified names and source abbreviations are preserved verbatim.
+    Matching two-letter species abbreviations are removed from the name body.
     Incomplete species are reported, never replaced with invented taxonomy.
     """
     name = sanitize_string(common_name)
-    if re.match(r"^[A-Z][a-z]{3}_", name):
-        return name
+    qualified = re.match(r"^([A-Z][a-z]{3}_)(.*)$", name)
     tokens = normalize_binomial(organism).split()
     if len(tokens) != 2 or tokens[1].lower() in {"sp.", "spp.", "sp", "spp", "cf.", "aff."}:
         print(f"Warning: cannot derive species prefix for {name!r} from {organism!r}; "
@@ -356,7 +356,10 @@ def qualify_enzyme_name(common_name: str, organism: str) -> str:
         print(f"Warning: cannot derive species prefix for {name!r} from {organism!r}; "
               "retaining the source name pending curation.", file=sys.stderr)
         return name
-    return f"{genus[0].upper()}{species[:3].lower()}_{name}"
+    body = qualified.group(2) if qualified else name
+    body = strip_species_abbreviation(body, genus, species)
+    prefix = qualified.group(1) if qualified else f"{genus[0].upper()}{species[:3].lower()}_"
+    return prefix + body
 
 
 class Enzyme:
@@ -372,6 +375,9 @@ class Enzyme:
                  initial_row_index: str = NA,
                  manual_seq: bool = False):
         self.common_name = qualify_enzyme_name(common_name, organism)
+        self._source_names = {common_name}
+        self.source_annotations = [dict(row_index=initial_row_index, common_name=common_name,
+                                        sequence_ids=dict(sequence_ids or {}))]
         self.full_name = full_name
         self.organism = organism
         self._source_organisms = {organism}
@@ -383,7 +389,7 @@ class Enzyme:
                 "PMID": citation.get("PMID", NA),
                 "row_index": {initial_row_index}
             })
-        self.sequence_ids = sequence_ids if sequence_ids else {}
+        self.sequence_ids = {k: normalize_identifier_cell(v) for k, v in (sequence_ids or {}).items()}
         self._sequence_conflicts = []
         self.additional_metadata = additional_metadata if additional_metadata else {}
         self.orthology_data = {
@@ -427,6 +433,8 @@ class Enzyme:
         return {
             "enzyme_id": self.enzyme_id,
             "common_name": self.common_name,
+            "source_names": sorted(self._source_names),
+            "source_annotations": sorted(self.source_annotations, key=lambda r: r['row_index']),
             "full_name": self.full_name,
             "organism": self.organism,
             "citations": [
@@ -733,6 +741,8 @@ def merge_enzyme_metadata(enzyme: Enzyme, incoming: Enzyme, row_index: str) -> N
     are made visible in the build log with the source rows needed for review.
     """
     enzyme._source_organisms.update(incoming._source_organisms)
+    enzyme._source_names.update(incoming._source_names)
+    enzyme.source_annotations.extend(incoming.source_annotations)
     def merge(target, source):
         for field, value in source.items():
             if value in (None, "", NA):

@@ -20,7 +20,9 @@ from sequence_retrieval import binomial, accession_candidates, parse_uniprot
 
 
 def symbols(enzyme):
-    values=[re.sub(r'^[A-Z][a-z]{3}_','',enzyme.common_name)]
+    # Retain publication spellings for retrieval after display-name cleanup.
+    values=[re.sub(r'^[A-Z][a-z]{3}_','',name)
+            for name in sorted(getattr(enzyme, '_source_names', {enzyme.common_name}))]
     values += [enzyme.sequence_ids.get(k,'') for k in ('ALT_ID','GENBANK_NUC','UNIPROT_ID')]
     found=set()
     for value in values:

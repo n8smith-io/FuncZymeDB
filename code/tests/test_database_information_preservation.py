@@ -32,7 +32,7 @@ def ingest(records):
     ('HPT1', 'Actaea racemosa', 'Arac_HPT1'),
     ('Arac_HPT1', 'Actaea racemosa', 'Arac_HPT1'),
     ('UGT75L21', 'Stevia rebaudiana', 'Sreb_UGT75L21'),
-    ('AkUGT75L21', 'Angelica keiskei', 'Akei_AkUGT75L21'),
+    ('AkUGT75L21', 'Angelica keiskei', 'Akei_UGT75L21'),
     ('6-GT', 'Dorotheanthus bellidiformis', 'Dbel_6-GT'),
     ('enzyme', 'Malus x domestica', 'Mdom_enzyme'),
     ('enzyme', 'Malus × domestica Borkh.', 'Mdom_enzyme'),
