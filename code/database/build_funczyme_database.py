@@ -16,7 +16,7 @@ This script performs the following steps:
      the prior identifier as alt_enzyme_id.
   7. Reuse sequences from a previous build's FASTA (--seq_cache), matched by enzyme_id or GENBANK_PROT
      accession, so that only genuinely new records cost an NCBI round-trip.
-  8. Fetch sequences from NCBI using updated GENBANK_PROT accessions (--fetch_seqs) and write them to the FASTA.
+  8. Retrieve organism-checked proteins from NCBI/UniProt and annotated nucleotide CDSs (--fetch_seqs).
   9. Append any remaining manual sequences, ensuring fasta_id fields are populated for unresolved accessions.
  10. Optionally merge duplicate sequences in-place in the final FASTA file using seqkit (--merge_seqs).
  11. Output a final JSON file (--output_file) and a final FASTA file (--output_fasta).
@@ -374,6 +374,7 @@ class Enzyme:
         self.common_name = qualify_enzyme_name(common_name, organism)
         self.full_name = full_name
         self.organism = organism
+        self._source_organisms = {organism}
         self.citations = []
         if citation and any(sanitize_string(citation.get(k)) != NA for k in ("DOI", "TITLE", "PMID")):
             self.citations.append({
@@ -383,6 +384,7 @@ class Enzyme:
                 "row_index": {initial_row_index}
             })
         self.sequence_ids = sequence_ids if sequence_ids else {}
+        self._sequence_conflicts = []
         self.additional_metadata = additional_metadata if additional_metadata else {}
         self.orthology_data = {
             "orthologous_group": NA,
@@ -403,6 +405,9 @@ class Enzyme:
             self.enzyme_id = f"{self.common_name}_{self.sequence_ids.get('GENBANK_NUC')}"
         else:
             self.enzyme_id = f"{self.common_name}_NA"
+        # FASTA readers split headers on whitespace. Keep display names intact
+        # while making the established name/accession identifier one token.
+        self.enzyme_id = re.sub(r"\s+", "_", self.enzyme_id)
         self.reactions: Set["Reaction"] = set()
         self.associated_compounds: Set[Compound] = set()
         self.manual_seq = manual_seq
@@ -727,6 +732,7 @@ def merge_enzyme_metadata(enzyme: Enzyme, incoming: Enzyme, row_index: str) -> N
     Conflicting supplied values retain the established first-row behavior and
     are made visible in the build log with the source rows needed for review.
     """
+    enzyme._source_organisms.update(incoming._source_organisms)
     def merge(target, source):
         for field, value in source.items():
             if value in (None, "", NA):
@@ -735,6 +741,9 @@ def merge_enzyme_metadata(enzyme: Enzyme, incoming: Enzyme, row_index: str) -> N
             if old in (None, "", NA):
                 target[field] = value
             elif old != value:
+                if target is enzyme.sequence_ids:
+                    enzyme._sequence_conflicts.append({"field": field, "retained": old,
+                                                       "incoming": value, "source_row": row_index})
                 print(f"Warning: enzyme {enzyme.enzyme_id!r}, source row {row_index}: "
                       f"conflicting {field}={value!r}; retaining {old!r} "
                       f"from earlier rows {', '.join(sorted(enzyme.row_index))}.", file=sys.stderr)
@@ -748,6 +757,7 @@ def merge_enzyme_metadata(enzyme: Enzyme, incoming: Enzyme, row_index: str) -> N
 
 def rename_enzyme(enzyme_registry: Dict[str, Enzyme], enzyme: Enzyme, new_id: str) -> None:
     """Rekey after sequence resolution without overwriting another enzyme."""
+    new_id = re.sub(r"\s+", "_", new_id)
     if new_id in enzyme_registry and enzyme_registry[new_id] is not enzyme:
         raise ValueError(f"Sequence resolution would overwrite enzyme {new_id!r} "
                          f"while renaming {enzyme.enzyme_id!r}; curate the conflicting records.")
@@ -804,6 +814,9 @@ def ingest_enzyme_record(record: Dict[str, str],
 
     if unique_id in enzyme_registry:
         enzyme = enzyme_registry[unique_id]
+        if enzyme.common_name != candidate.common_name:
+            raise ValueError(f"Enzyme names {enzyme.common_name!r} and {candidate.common_name!r} "
+                             f"produce the same FASTA-safe ID {unique_id!r}; curate the names.")
         merge_enzyme_metadata(enzyme, candidate, row_index)
         enzyme.row_index.add(row_index)
         updated = False
@@ -969,79 +982,26 @@ def get_sanitized_value(row: Dict[str, str], key: str, default: str = NA) -> str
 # Functions for sequence fetching
 # =============================================================================
 
-def fetch_fasta(accession: str, db: str) -> Optional[str]:
-    """Fetch the FASTA record for a given GenBank accession."""
-    try:
-        handle = Entrez.efetch(db=db, id=accession, rettype="fasta", retmode="text")
-        fasta_data = handle.read()
-        handle.close()
-        return fasta_data
-    except Exception as e:
-        print(f"Error fetching {accession}: {e}")
-        return None
-
 def fetch_sequences_for_enzymes(enzyme_registry: Dict[str, Enzyme], output_fasta: str, email: str, db: str,
-                                failed_log: str = "failed_seq_fetches.log") -> None:
-    """
-    Fetch FASTA sequences for enzymes using only the GENBANK_PROT accession.
-    When a sequence is successfully fetched, update GENBANK_PROT, enzyme_id,
-    and fasta_id using the established species/name/accession convention.
-    Manual sequences are eligible once a GENBANK_PROT accession has been assigned.
-    Enzymes already satisfied from --seq_cache are skipped, so only genuinely
-    new records cost a network round-trip. Appends to output_fasta, which main()
-    has already truncated.
-    """
-    Entrez.email = email
-    os.makedirs(os.path.dirname(failed_log) or ".", exist_ok=True)
-    with open(output_fasta, "a") as outfile, open(failed_log, "w") as logf:
-        for enzyme in list(enzyme_registry.values()):
-            # Skip anything already satisfied from the sequence cache.
-            if enzyme.fasta_id != NA:
-                continue
-            # Only fetch if a valid GENBANK_PROT accession is available.
-            accession = enzyme.sequence_ids.get("GENBANK_PROT", NA)
-            if accession == NA:
-                continue  # Skip enzymes without a valid GENBANK_PROT accession.
-            print(f"Fetching sequence for {enzyme.enzyme_id} (accession: {accession})")
-            result = fetch_fasta(accession, db)
-            candidate = accession
-            # Attempt to clean candidate if necessary:
-            if result is None:
-                candidate = candidate.replace("�", "")
-                if candidate != accession:
-                    print(f"Retrying with � removed: {candidate}")
-                    result = fetch_fasta(candidate, db)
-            if result is None:
-                m = re.search(r'\.(\d+)$', candidate)
-                if m and m.group(1) != "1":
-                    candidate = re.sub(r'\.(\d+)$', ".1", candidate)
-                    print(f"Retrying with non-1 integer replaced: {candidate}")
-                    result = fetch_fasta(candidate, db)
-            if result is None:
-                if not re.search(r'\.\d+$', candidate):
-                    candidate = candidate + ".1"
-                    print(f"Retrying with .1 appended: {candidate}")
-                    result = fetch_fasta(candidate, db)
-            if result:
-                # Update the enzyme's GENBANK_PROT with the refined accession.
-                refined_accession = candidate
-                rename_enzyme(enzyme_registry, enzyme,
-                              sanitize_string(f"{enzyme.common_name}_{refined_accession}"))
-                enzyme.sequence_ids["GENBANK_PROT"] = refined_accession
-                enzyme.fasta_id = enzyme.enzyme_id
-                # Update FASTA header to match the new enzyme_id.
-                lines = result.splitlines()
-                new_header = f">{enzyme.enzyme_id}"
-                lines[0] = new_header
-                new_fasta = "\n".join(lines)
-                outfile.write(new_fasta)
-                if not new_fasta.endswith("\n"):
-                    outfile.write("\n")
-            else:
-                logf.write(f"{accession}\n")
-            #time.sleep(0.01)
-    print(f"All sequences have been written to {output_fasta}")
-    print(f"Failed fetches have been logged to {failed_log}")
+                                failed_log: str = "failed_seq_fetches.log", cache_dir: str = "",
+                                report_path: str = "") -> None:
+    """Resolve source accessions to organism-checked proteins, preserving IDs."""
+    from sequence_retrieval import fetch_validated_sequences
+    if db != "protein":
+        raise ValueError("--seq_db must be protein: nucleotide inputs are handled through annotated CDS translations")
+    directory = os.path.dirname(failed_log) or "."
+    os.makedirs(directory, exist_ok=True)
+    reports = fetch_validated_sequences(
+        enzyme_registry, output_fasta, email,
+        cache_dir or os.path.join(directory, "sequence_records"),
+        report_path or os.path.join(directory, "sequence_resolution.json"))
+    with open(failed_log, "w") as handle:
+        for report in reports:
+            if report["status"] not in {"resolved", "existing_sequence"}:
+                handle.write(f"{report['enzyme_id']}\t{report['status']}\n")
+    print(f"Resolved {sum(r['status'] == 'resolved' for r in reports)} proteins; "
+          f"resolution details saved alongside {failed_log}.")
+
 
 def load_manual_sequences(manual_fasta: str) -> Dict[str, str]:
     """Read a FASTA file of manual sequences into a mapping of header -> sequence."""
@@ -1515,7 +1475,7 @@ def merge_duplicate_seqs(input_fasta: str, output_fasta: str, log_file: str, man
 # =============================================================================
 
 def main():
-    parser = argparse.ArgumentParser(description="Build and update an enzyme and compound JSON database, with optional GenBank/manual sequence fetching and duplicate merging.")
+    parser = argparse.ArgumentParser(description="Build and update an enzyme and compound JSON database, with optional validated accession/manual sequence fetching and duplicate merging.")
     #
     parser.add_argument("--compound_file", required=True,
                         help="Path to the standardized compound TSV input file.")
@@ -1529,7 +1489,7 @@ def main():
                         help="The person who is running this code. Initials or name.")
     # Arguments for fetching sequences from GenBank
     parser.add_argument("--fetch_seqs", action="store_true",
-                        help="Fetch sequences using GenBank accessions from enzyme data (GENBANK_PROT field).")
+                        help="Fetch organism-checked proteins from NCBI, UniProt, and annotated nucleotide CDSs.")
     parser.add_argument("--ncbi_email", type=str, default="",
                         help="Email for NCBI Entrez (required if --fetch_seqs is used).")
     parser.add_argument("--seq_db", type=str, default="protein",
@@ -1537,6 +1497,10 @@ def main():
     parser.add_argument("--seq_cache", type=str, default="",
                         help="FASTA from a previous build; sequences are reused by enzyme_id or "
                              "GENBANK_PROT accession so --fetch_seqs only retrieves new records.")
+    parser.add_argument("--sequence_record_cache", default="",
+                        help="Persistent validated remote-record cache, reusable across cohorts.")
+    parser.add_argument("--sequence_report", default="",
+                        help="Sequence resolution JSON (default: beside output_db).")
     # Arguments for integrating manually gathered sequences
     parser.add_argument("--manual_fasta", type=str, default="",
                         help="Path to manually constructed FASTA file for enzymes with manual_seq True.")
@@ -1585,6 +1549,23 @@ def main():
         ),
     )
     args = parser.parse_args()
+
+    # Validate before creating/truncating any output.
+    if args.fetch_seqs and not args.ncbi_email:
+        parser.error("--ncbi_email is required when using --fetch_seqs")
+    if args.fetch_seqs and args.seq_db != "protein":
+        parser.error("--seq_db must be protein; nucleotide CDS retrieval is automatic")
+    output_paths = [args.output_db, args.output_fasta]
+    if args.sequence_report:
+        output_paths.append(args.sequence_report)
+    outputs = {os.path.realpath(p) for p in output_paths}
+    inputs = [args.compound_file, args.activity_file, args.seq_cache, args.manual_fasta,
+              args.enzyme_cache_db, args.npclassifier_cache_db]
+    if len(outputs) != len(output_paths) or any(os.path.realpath(p) in outputs for p in inputs if p):
+        parser.error("Output paths must be distinct from one another and all input/cache files")
+    for path in (args.output_db, args.output_fasta, args.sequence_report):
+        if path:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
     # --- Load previous merge choices from the human-readable merge log ---
     manual_merge_dict = {}
@@ -1741,7 +1722,11 @@ def main():
         else:
             print(f"Warning: sequence cache {args.seq_cache} not found; fetching all sequences.")
 
-    # 5. Fetch sequences via GenBank (if requested)
+    # Curated manual sequences take precedence over reference accessions.
+    if manual_enzyme_sequences:
+        append_manual_sequences(manual_enzyme_sequences, args.output_fasta)
+
+    # 5. Fetch sequences via accession services (if requested)
     if args.fetch_seqs:
         if not args.ncbi_email:
             sys.exit("Error: --ncbi_email is required when using --fetch_seqs")
@@ -1750,7 +1735,9 @@ def main():
             args.output_fasta,
             args.ncbi_email,
             args.seq_db,
-            failed_log=os.path.join(os.path.dirname(args.output_db) or ".", "failed_seq_fetches.log")
+            failed_log=os.path.join(os.path.dirname(args.output_db) or ".", "failed_seq_fetches.log"),
+            cache_dir=args.sequence_record_cache,
+            report_path=args.sequence_report
         )
 
     # 6. Append any remaining manual sequences to the FASTA and assign fasta_id
@@ -1789,6 +1776,9 @@ def main():
                 ('compound_file', args.compound_file),
                 ('activity_file', args.activity_file),
                 ('seq_cache', args.seq_cache or NA),
+                ('fetch_seqs', str(args.fetch_seqs)),
+                ('sequence_record_cache', args.sequence_record_cache or NA),
+                ('sequence_report', args.sequence_report or NA),
                 ('npclassifier_cache_db', args.npclassifier_cache_db or NA),
                 ('skip_npclassifier', str(args.skip_npclassifier)),
                 ('enzyme_cache_db', args.enzyme_cache_db or NA)

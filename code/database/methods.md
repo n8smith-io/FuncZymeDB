@@ -51,8 +51,10 @@ python database/build_funczyme_database.py \
   --person AB
 ```
 
-Add `--fetch_seqs --ncbi_email <email>` for NCBI sequence retrieval. Use
-`--seq_cache` to avoid refetching unchanged sequences, `--manual_fasta` for
+Add `--fetch_seqs --ncbi_email <email>` for validated NCBI/UniProt retrieval.
+Use `--sequence_record_cache results/database/sequence_records` to reuse remote
+records across builds while rerunning validation. Use
+`--seq_cache` to reuse previously trusted FASTA sequences, `--manual_fasta` for
 curated sequences, and `--merge_seqs` with a tracked merge log when duplicate
 sequence names require an irreproducible human choice.
 
@@ -77,10 +79,67 @@ source rows. Four-character species codes can collide and do not replace taxonom
 validation. Neither these collisions nor generic enzyme names are silently
 resolved using hashes or extra records.
 
-Sequence fetching and manual BLAST resolution update the accession-based ID as
-before. The registry and FASTA are now rekeyed together; a collision with another
-enzyme fails explicitly instead of overwriting it. Manual resolution retains the
-previous ID in `alt_enzyme_id`.
+Whitespace in the final ID becomes underscores so standard FASTA parsers read
+the complete identifier; display names retain the supplied text. A collision
+between distinct names after this normalization fails explicitly. No alias is
+arbitrarily selected as the biological name. Manual BLAST resolution rekeys the
+registry and retains the previous ID in `alt_enzyme_id`. Accession retrieval
+preserves source IDs; returned versions are recorded in the resolution report.
+
+### Sequence evidence and unresolved records
+
+Retrieval classifies complete accession tokens by syntax, even when a source
+puts a protein accession in a nucleotide or UniProt column. Semicolon/comma cells
+with one accession and gene aliases are supported; multiple accessions in the
+selected cell require review. Lookup priority is protein, Swiss-Prot, UniProt,
+nucleotide, then recognizable ALT_ID accessions. Gene symbols are not searched
+as if they were accessions. Explicit versions are never changed to guessed `.1`
+versions. UniProt isoforms require an isoform-specific curated sequence.
+
+NCBI protein GenBank records and UniProt JSON provide sequence and organism
+evidence. Nucleotide records contribute annotated CDS translations only. More
+than one distinct translated CDS is unresolved. Organism comparison uses the
+first two scientific-name words, ignoring the hybrid cross marker and case;
+synonyms are deliberately flagged for review. This is a binomial check, not
+strain/subspecies identity or enzyme-family validation. Different sequences or
+organisms across successfully fetched unambiguous identifiers are withheld.
+Merged source-organism conflicts are withheld too. Recognizable named mutants,
+variants, truncations, and fusions require manually curated sequences; a reference
+accession alone does not establish the assay construct's sequence.
+
+`sequence_resolution.json` records every enzyme's status, source rows, attempted
+accessions, remote name/organism, returned accession, sequence checksum, response
+checksum, and retrieval time. `failed_seq_fetches.log` includes all unresolved
+enzymes, including those with no supported accession. Missing full names can be
+filled from a validated remote record and are documented in the report; existing
+curated names and source accession fields remain unchanged. These checks do not
+prove that an accession is the enzyme assayed in a paper.
+
+The persistent record cache stores successful parsed responses and their hashes,
+not failures; failed lookups are retried on subsequent builds. Freeze this cache
+for reproducibility. Requests have bounded timeouts/retries and are throttled to
+less than three per second within one build; run builds sequentially when sharing
+an IP/cache. Curated manual sequences precede fetching. FASTA cache/manual inputs
+are trusted evidence and do not undergo remote organism validation; their status
+is `existing_sequence`. Inputs and outputs cannot share paths.
+
+The API formats follow [NCBI EFetch documentation](https://www.ncbi.nlm.nih.gov/books/NBK25499/)
+and the [UniProt REST API](https://www.uniprot.org/help/api_queries).
+
+Check a built pair against its source table with:
+
+```bash
+python code/database/audit_database.py \
+  --activity data/curated/activity_data.tsv \
+  --database results/database/funczymedb.json \
+  --fasta results/database/sequences.fa \
+  --sequence_report results/database/sequence_resolution.json \
+  --output results/database/audit.json
+```
+
+The audit exits nonzero on broken references, changed reaction evidence, lost
+citations, source-index loss, duplicate FASTA IDs, or sequence-checksum mismatch.
+It separately reports source conflicts, incomplete names, and duplicate candidates.
 
 Citations are retained when any of DOI, title, or PMID is present. Compound alias
 collisions are reported with source rows. Unicode names, nonexclusive compound
@@ -94,7 +153,7 @@ Run the focused generic checks with:
 ```bash
 python -m pytest -q code/tests/test_database_build.py \
   code/tests/test_database_information_preservation.py \
-  code/tests/test_template_database_build.py
+  code/tests/test_template_database_build.py code/tests/test_sequence_retrieval.py
 ```
 
 ## Maintenance utilities

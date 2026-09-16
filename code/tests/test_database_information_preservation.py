@@ -119,18 +119,6 @@ def test_alias_collisions_are_reported_with_source_rows(tmp_path, capsys):
     assert "'shared'" in warning and '1, 2' in warning
 
 
-def test_sequence_retrieval_rekeys_registry_and_fasta_consistently(tmp_path, monkeypatch):
-    enzymes, _ = ingest([record(GENBANK_PROT='ABC12345')])
-    monkeypatch.setattr(build, 'fetch_fasta', lambda accession, _: '>remote\nMTEST\n' if accession.endswith('.1') else None)
-    fasta = tmp_path / 'seq.fa'
-    build.fetch_sequences_for_enzymes(enzymes, str(fasta), 'test@example.org', 'protein', str(tmp_path / 'fail.log'))
-    assert set(enzymes) == {'Gspe_enzyme_ABC12345.1'}
-    enzyme = next(iter(enzymes.values()))
-    assert enzyme.enzyme_id == enzyme.fasta_id == 'Gspe_enzyme_ABC12345.1'
-    assert fasta.read_text().startswith('>Gspe_enzyme_ABC12345.1\n')
-    assert next(iter(enzyme.reactions)).to_dict()['enzyme_id'] == enzyme.enzyme_id
-
-
 def test_sequence_rekey_collision_fails_without_overwriting_a_record():
     enzymes, _ = ingest([record(), record('2', GENBANK_PROT='ABC12345')])
     before = dict(enzymes)
