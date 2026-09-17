@@ -204,3 +204,21 @@ blank lineage fields for manual curation.
 - Treat fetched databases and web services as changing external dependencies;
   freeze release inputs and reuse caches when reproducing a release.
 - Write generated database snapshots and FASTA files under `results/`.
+
+## Human sequence review tables
+
+Run `export_sequence_review.py` with `--database`, `--sequence_report`, and
+`--output_dir` after assembly. It exports readable enzyme summaries, distinct
+candidate sequences, ambiguous choices, original activity cells, and optional
+reference-name evidence. Full nested provenance remains in the JSON report.
+Identical amino-acid sequences collapse to one candidate row while retaining
+all accessions. Different lengths and equal-length residue differences are
+described without selecting a preferred protein. The longest supported sequence
+is only a comparison reference.
+
+The exporter retains `review_decision`, `chosen_accession`, `reviewer`, and
+`review_notes` from the existing unresolved table and stores them in
+`review_decisions.tsv`, including decisions for subsequently resolved records.
+These annotations do not themselves modify sequence assignments. Optional
+reference evidence is supplied by instance-specific adapters; the exporter
+contains no family-specific name recognition or assignment rules.
