@@ -12,11 +12,14 @@ family_membership:
   acceptance_rule: REPLACE_ME
 
 paths:
-  activity_table: data/curated/activity_data.tsv
-  compound_table: data/curated/compound_data.tsv
-  substrate_labels: data/curated/substrate_labels.tsv
-  database: results/database/funczymedb.json
-  sequence_fasta: results/database/sequences.fa
-  orthology_database: results/orthology/orthology.json
+  activity_table: data/database/activity_data.tsv
+  compound_table: data/database/compound_data.tsv
+  substrate_labels: data/database/substrate_labels.tsv
+  database: data/database/funczymedb.json
+  sequence_fasta: data/database/funczymedb.fa
+  family_database: data/database/funczymedb.pfam.json
+  family_fasta: data/database/funczymedb.pfam.fa
+  annotated_database: data/database/funczymedb.pfam.og.json
+  orthology_database: data/orthology/orthology.json
   model_directory: results/machine_learning/trained_models
   results: results

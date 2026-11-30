@@ -9,6 +9,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from placement import best_hits, fasta_ids, placement_status, run_mmseqs
+
 
 def load_orthogroups(path: Path) -> dict[str, list[str]]:
     """Return ``orthogroup -> members`` from OrthoFinder's Orthogroups.tsv."""
@@ -31,10 +33,19 @@ def load_orthogroups(path: Path) -> dict[str, list[str]]:
     return groups
 
 
+def sequence_id(enzyme_id: str, record: dict) -> str:
+    fasta_id = record.get("fasta_id")
+    return fasta_id if fasta_id and fasta_id != "NA" else enzyme_id
+
+
+def eligible(record: dict) -> bool:
+    return record.get("family_membership", {}).get("call", "accepted") == "accepted"
+
+
 def load_characterized_ids(database_path: Path) -> set[str]:
-    with database_path.open(encoding="utf-8") as handle:
-        database = json.load(handle)
-    return set(database.get("enzymes", {}))
+    database = json.loads(database_path.read_text())
+    return {sequence_id(eid, record) for eid, record in database["enzymes"].items()
+            if eligible(record)}
 
 
 def build_index(groups: dict[str, list[str]], characterized: set[str]) -> dict:
@@ -48,7 +59,7 @@ def build_index(groups: dict[str, list[str]], characterized: set[str]) -> dict:
                     f"Sequence {member!r} occurs in both {previous!r} and {group!r}."
                 )
         records[group] = {
-            "members": members,
+            "members": list(members),
             "characterized_members": sorted(characterized.intersection(members)),
         }
     return {"orthogroups": records, "member_to_orthogroup": member_to_group}
@@ -58,7 +69,9 @@ def annotate_database(database_path: Path, output_path: Path, mapping: dict[str,
     with database_path.open(encoding="utf-8") as handle:
         database = json.load(handle)
     for enzyme_id, record in database.get("enzymes", {}).items():
-        record.setdefault("orthology_data", {})["orthogroup"] = mapping.get(enzyme_id)
+        record.setdefault("orthology_data", {})["orthogroup"] = (
+            mapping.get(sequence_id(enzyme_id, record)) if eligible(record) else None
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as handle:
         json.dump(database, handle, indent=2)
@@ -76,6 +89,13 @@ def parse_args() -> argparse.Namespace:
                         help="Output orthology JSON.")
     parser.add_argument("--annotated-database", type=Path,
                         help="Optional copy of the database annotated with orthogroups.")
+    parser.add_argument("--characterized-fasta", type=Path,
+                        help="Place these characterized proteins into the reference groups.")
+    search = parser.add_mutually_exclusive_group()
+    search.add_argument("--reference-fasta", type=Path)
+    search.add_argument("--search-results", type=Path, help="Reuse a six-column MMseqs2 TSV.")
+    parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--coverage", type=float, default=0.8)
     parser.add_argument("--person", required=True,
                         help="Name or initials of the person running the build.")
     return parser.parse_args()
@@ -85,13 +105,49 @@ def main() -> None:
     args = parse_args()
     groups = load_orthogroups(args.orthogroups)
     characterized = load_characterized_ids(args.database)
+    if bool(args.characterized_fasta) != bool(args.reference_fasta or args.search_results):
+        raise SystemExit("Placement requires --characterized-fasta and --reference-fasta or --search-results.")
+    if args.characterized_fasta:
+        queries = set(fasta_ids(args.characterized_fasta))
+        unknown = queries - characterized
+        if unknown:
+            raise ValueError(f"Characterized FASTA IDs missing from eligible database: {sorted(unknown)[:5]}")
+        characterized = queries
     result = build_index(groups, characterized)
+    if args.characterized_fasta:
+        search_path = args.search_results
+        if search_path is None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            search_path = args.output.with_suffix(".mmseqs.tsv")
+            run_mmseqs(args.characterized_fasta, args.reference_fasta, search_path, args.threads,
+                       args.coverage)
+        hits = best_hits(search_path)
+        reference = result["member_to_orthogroup"].copy()
+        placements = {}
+        for query in sorted(characterized):
+            if query in reference:
+                placements[query] = {"status": "reference_member", "orthogroup": reference[query]}
+                continue
+            hit = hits.get(query)
+            group = reference.get(hit["target"]) if hit else None
+            placements[query] = {**(hit or {}), "status": placement_status(hit, reference),
+                                 "orthogroup": group}
+            if group is not None:
+                result["member_to_orthogroup"][query] = group
+                record = result["orthogroups"][group]
+                record["members"].append(query)
+                record["characterized_members"].append(query)
+        result["placements"] = placements
     result["log"] = {
         "build_orthology_database": {
             "time": datetime.now(timezone.utc).isoformat(),
             "person": args.person,
             "orthogroups": str(args.orthogroups),
             "database": str(args.database),
+            "characterized_fasta": str(args.characterized_fasta) if args.characterized_fasta else None,
+            "reference_fasta": str(args.reference_fasta) if args.reference_fasta else None,
+            "search_results": str(search_path) if args.characterized_fasta else None,
+            "search_coverage": args.coverage if args.reference_fasta else None,
             "n_orthogroups": len(groups),
             "n_members": len(result["member_to_orthogroup"]),
             "n_characterized_members": sum(
@@ -107,7 +163,8 @@ def main() -> None:
         annotate_database(
             args.database,
             args.annotated_database,
-            result["member_to_orthogroup"],
+            {sid: group for sid, group in result["member_to_orthogroup"].items()
+             if sid in characterized},
         )
 
 

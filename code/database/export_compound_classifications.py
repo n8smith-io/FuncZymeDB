@@ -4,9 +4,9 @@ Add NPClassifier annotations from a FuncZymeDB JSON file to a compound TSV.
 
 Usage:
     python code/database/export_compound_classifications.py \
-      --json results/database/funczymedb.json \
-      --input data/curated/compound_data.tsv \
-      --output results/database/compound_data_with_npc.tsv
+      --json data/database/funczymedb.json \
+      --input data/database/compound_data.tsv \
+      --output data/database/compound_data_with_npc.tsv
 """
 import argparse
 import csv

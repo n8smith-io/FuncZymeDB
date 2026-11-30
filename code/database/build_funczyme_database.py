@@ -23,15 +23,15 @@ This script performs the following steps:
 
 Usage example:
 python code/database/build_funczyme_database.py \
-  --compound_file data/curated/compound_data.tsv \
-  --activity_file data/curated/activity_data.tsv \
-  --species_lineages data/curated/species_lineages.tsv \
-  --output_db results/database/funczymedb.json \
-  --output_fasta results/database/sequences.fa \
+  --compound_file data/database/compound_data.tsv \
+  --activity_file data/database/activity_data.tsv \
+  --species_lineages data/database/species_lineages.tsv \
+  --output_db data/database/funczymedb.json \
+  --output_fasta data/database/funczymedb.fa \
   --person AB \
   --fetch_seqs --ncbi_email <email> --seq_db protein \
-  --manual_fasta data/curated/manual_sequences.fa \
-  --merge_seqs --merge_log data/curated/sequence_merge.log
+  --manual_fasta data/database/manual_sequences.fa \
+  --merge_seqs --merge_log data/database/sequence_merge.log
 """
 
 import argparse
@@ -1402,8 +1402,8 @@ def parse_merge_log(log_file: str) -> Dict[str, str]:
                 manual[key] = chosen
     return manual
 
-def process_lines(lines: List[str], manual_merge_dict: Dict[str, str] = None):
-    header_mapping = {}  # mapping from original header to chosen header
+def process_lines(lines: List[str], manual_merge_dict: Dict[str, str] = None,
+                  species_by_header: Optional[Dict[str, str]] = None):
     seq_dict = defaultdict(lambda: defaultdict(list))
 
     for line in lines:
@@ -1411,7 +1411,12 @@ def process_lines(lines: List[str], manual_merge_dict: Dict[str, str] = None):
         if len(parts) < 2:
             continue
         header, sequence = parts[0], parts[1]
-        species_code = header[:4]  # assumes species code is first 4 characters
+        if species_by_header is None:
+            # Legacy standalone calls use species-prefixed headers.
+            species_code = header[:4]
+        else:
+            species = species_by_header.get(header)
+            species_code = species if species and species != NA else (None, header)
         seq_dict[sequence][species_code].append(header)
 
     merged = {}
@@ -1438,9 +1443,11 @@ def process_lines(lines: List[str], manual_merge_dict: Dict[str, str] = None):
             merged[(seq, species_code)] = chosen
     return merged, log_entries, header_mapping
 
-def merge_duplicate_seqs(input_fasta: str, output_fasta: str, log_file: str, manual_merge_dict: Dict[str, str] = None) -> Dict[str, str]:
+def merge_duplicate_seqs(input_fasta: str, output_fasta: str, log_file: str,
+                         manual_merge_dict: Dict[str, str] = None,
+                         species_by_header: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     lines = get_fasta_tab(input_fasta)
-    merged, log_entries, header_mapping = process_lines(lines, manual_merge_dict)
+    merged, log_entries, header_mapping = process_lines(lines, manual_merge_dict, species_by_header)
     write_output(merged, output_fasta)
     write_log(log_entries, log_file)
     print(f"Merged FASTA file written to: {output_fasta}")
@@ -1458,9 +1465,9 @@ def main():
                         help="Path to the standardized compound TSV input file.")
     parser.add_argument("--activity_file", required=True,
                         help="Path to the enzyme activity TSV input file.")
-    parser.add_argument("--output_db", type=str, default="enz_db.json",
-                        help="Output JSON database file (default: enz_db.json).")
-    parser.add_argument("--output_fasta", type=str, default="sequences.fasta",
+    parser.add_argument("--output_db", type=str,
+                        help="Output JSON database file (default: data/database/funczymedb.json).")
+    parser.add_argument("--output_fasta", type=str,
                         help="Final output FASTA file for fetched, manual, and/or merged sequences.")
     parser.add_argument("--person", required=True,
                         help="The person who is running this code. Initials or name.")
@@ -1493,7 +1500,7 @@ def main():
     parser.add_argument("--merge_log", type=str, default="merge.log",
                         help="Log file for duplicate merge process.")
     parser.add_argument("--species_lineages", type=str,
-                        default="data/curated/species_lineages.tsv",
+                        default="data/database/species_lineages.tsv",
                         help="Species lineage table used to validate each record's declared KINGDOM.")
     parser.add_argument("--skip_kingdom_check", action="store_true",
                         help="Skip validation of SPECIES against the lineage table's clade columns.")
@@ -1514,6 +1521,14 @@ def main():
         ),
     )
     args = parser.parse_args()
+    for flag, default in (("output_db", "data/database/funczymedb.json"),
+                          ("output_fasta", "data/database/funczymedb.fa")):
+        if getattr(args, flag) is None:
+            if os.path.exists(default):
+                parser.error(f"{default} already exists. Set --{flag} explicitly for this build.")
+            setattr(args, flag, default)
+    for path in (args.output_db, args.output_fasta):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
 
     # --- Load previous merge choices from the human-readable merge log ---
     manual_merge_dict = {}
@@ -1686,7 +1701,9 @@ def main():
     # 7. Merge duplicate sequences in-place (if requested)
     if args.merge_seqs:
         header_mapping = merge_duplicate_seqs(
-            args.output_fasta, args.output_fasta, args.merge_log, manual_merge_dict
+            args.output_fasta, args.output_fasta, args.merge_log, manual_merge_dict,
+            species_by_header={enzyme.fasta_id: enzyme.organism for enzyme in enzyme_registry.values()
+                               if enzyme.fasta_id != NA},
         )
         update_fasta_ids(enzyme_registry, header_mapping)
 

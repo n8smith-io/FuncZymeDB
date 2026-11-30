@@ -1,5 +1,4 @@
 # Results
 
-Reproducible runs write generated database snapshots, sequence files, reports,
-tables, and figures here. Generated contents are ignored by Git; release them
-through an appropriate archive when needed.
+Analysis reports, evaluation tables and figures are written here. The active
+database, input tables and sequence FASTA live in `data/database/`.

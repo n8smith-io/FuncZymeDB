@@ -24,8 +24,8 @@ def read_header(path: Path) -> set[str]:
 
 
 def test_starter_tables_expose_fields_consumed_by_the_builder():
-    activity_fields = read_header(REPO_ROOT / "data/templates/activity_data.tsv")
-    compound_fields = read_header(REPO_ROOT / "data/templates/compound_data.tsv")
+    activity_fields = read_header(REPO_ROOT / "data/database/templates/activity_data.tsv")
+    compound_fields = read_header(REPO_ROOT / "data/database/templates/compound_data.tsv")
 
     assert {
         "INDEX",
@@ -53,9 +53,9 @@ def test_empty_starter_tables_build_an_empty_database(tmp_path: Path):
         sys.executable,
         str(DATABASE_DIR / "build_funczyme_database.py"),
         "--compound_file",
-        str(REPO_ROOT / "data/templates/compound_data.tsv"),
+        str(REPO_ROOT / "data/database/templates/compound_data.tsv"),
         "--activity_file",
-        str(REPO_ROOT / "data/templates/activity_data.tsv"),
+        str(REPO_ROOT / "data/database/templates/activity_data.tsv"),
         "--output_db",
         str(output_db),
         "--output_fasta",
@@ -115,3 +115,13 @@ def test_curation_and_membership_provenance_are_retained():
     assert reaction.reaction_metadata["SOURCE_DATASET"] == "example dataset"
     assert reaction.reaction_metadata["CURATION_STATUS"] == "reviewed"
     assert reaction.reaction_metadata["CURATED_BY"] == "AB"
+
+
+def test_duplicate_merging_uses_curated_species_independently_of_header_prefix():
+    lines = [f"{sid}\tSAMESEQ" for sid in ("same_1", "same_2", "other_id_3", "same_4", "same_5")]
+    species = {"same_1": "Genus one", "other_id_3": "Genus one", "same_2": "Genus two",
+               "same_4": "NA"}
+    merged, _, aliases = build.process_lines(lines, species_by_header=species)
+    assert len(merged) == 4
+    assert aliases == {"same_1": "same_1", "other_id_3": "same_1", "same_2": "same_2",
+                       "same_4": "same_4", "same_5": "same_5"}

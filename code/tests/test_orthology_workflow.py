@@ -56,3 +56,52 @@ def test_funcpred_og_reports_support_and_abstention():
     assert rows[0]["predicted"] == 1
     assert rows[0]["n_evidence"] == 2
     assert rows[1]["status"] == "no_characterized_labels_in_orthogroup"
+
+
+def test_reference_placement_preserves_aliases_and_abstains_on_unassigned_best(tmp_path):
+    import json
+    import subprocess
+
+    database = tmp_path / "db.json"
+    database.write_text(json.dumps({"enzymes": {"e1": {"fasta_id": "s"}, "e2": {"fasta_id": "s"},
+                                                "u": {}, "v": {}, "ref": {}}}))
+    table = tmp_path / "og.tsv"
+    table.write_text("Orthogroup\tA\nG\tref\n")
+    fasta = tmp_path / "seq.fa"
+    fasta.write_text(">s\nM\n>u\nM\n>v\nM\n>ref\nM\n")
+    search = tmp_path / "hits"
+    search.write_text("s\tref\t90\t10\t0.01\t20\nu\tref\t80\t10\t0.01\t15\n"
+                      "u\tunassigned\t90\t10\t0.001\t15\n")
+    index = tmp_path / "index.json"
+    annotated = tmp_path / "annotated.json"
+    subprocess.run([sys.executable, str(ORTHOLOGY_DIR / "build_orthology_database.py"),
+                    "--database", str(database), "--orthogroups", str(table), "--person", "test",
+                    "--characterized-fasta", str(fasta), "--search-results", str(search),
+                    "--output", str(index), "--annotated-database", str(annotated)], check=True)
+    result = json.loads(index.read_text())
+    assert result["orthogroups"]["G"]["characterized_members"] == ["ref", "s"]
+    assert result["placements"]["u"]["status"] == "best_hit_unassigned"
+    assert result["placements"]["v"]["status"] == "no_reference_hit"
+    records = json.loads(annotated.read_text())["enzymes"]
+    assert records["e1"]["orthology_data"] == records["e2"]["orthology_data"] == {"orthogroup": "G"}
+    rows = transfer_predictions({"s": {"target": "ref", "percent_identity": "99"}}, result,
+                                {"s": {("test", "x"): 1}}, min_support=0.5)
+    assert rows[0]["status"] == "no_characterized_labels_in_orthogroup"
+
+
+def test_characterized_neighbors_distinguish_shared_group_and_exclude_self(tmp_path):
+    import csv
+    from predict_with_funcpred_og import write_neighbors
+
+    search = tmp_path / "hits"
+    search.write_text("q\tq\t100\t10\t0\t100\nq\toutside\t90\t10\t0\t40\n"
+                      "q\tinside\t80\t10\t0\t30\nq\tweak\t50\t10\t0\t25\n"
+                      "u\toutside\t60\t10\t0\t20\n")
+    out = tmp_path / "out"
+    write_neighbors(out, search, ["q", "u", "missing"], {"q": {"target": "ref"}},
+                    {"ref": "G", "inside": "G"}, {k: {} for k in ("q", "inside", "outside", "weak")})
+    with out.open() as handle:
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    assert [(row["characterized_hit"], row["status"]) for row in rows] == [
+        ("outside", "unrestricted_neighbor"), ("inside", "same_orthogroup"),
+        ("outside", "unrestricted_neighbor"), ("", "no_characterized_hit")]

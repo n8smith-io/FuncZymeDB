@@ -22,7 +22,8 @@ def load_fasta(path: Path) -> dict[str, str]:
             if line.startswith(">"):
                 if identifier is not None:
                     records[identifier] = "".join(parts)
-                identifier = line[1:].split()[0]
+                tokens = line[1:].split()
+                identifier = tokens[0] if tokens else ""
                 if not identifier or identifier in records:
                     raise ValueError(f"Missing or duplicate FASTA identifier: {identifier!r}")
                 parts = []
@@ -52,6 +53,8 @@ def load_embeddings(path: Path) -> tuple[list[str], np.ndarray, str]:
         model = str(payload["model"].item())
     if matrix.ndim != 2 or matrix.shape[0] != len(ids):
         raise ValueError("Embedding archive must contain an n_sequences by n_features matrix.")
+    if matrix.shape[1] == 0 or not np.isfinite(matrix).all():
+        raise ValueError("Embeddings must contain finite features.")
     if len(ids) != len(set(ids)):
         raise ValueError("Embedding sequence identifiers must be unique.")
     return ids, matrix, model

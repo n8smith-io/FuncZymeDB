@@ -1,6 +1,10 @@
 # Data policy
 
-`data/templates/` contains empty tracked schemas. Copy them to `data/curated/`
+The activity and compound tables, working JSON snapshots and sequence FASTA
+are in `data/database/`. Review workbooks, when used, can live beside the
+tables they document.
+
+`data/database/templates/` contains empty tracked schemas. Copy them to `data/database/`
 when starting an instance, then explicitly add only small, irreplaceable
 curated inputs whose licensing permits redistribution.
 

@@ -12,12 +12,12 @@ when they fit the enzyme family.
 
 ## Inputs
 
-Copy the empty tables from `data/templates/` to `data/curated/`. Activity
+Copy the empty tables from `data/database/templates/` to `data/database/`. Activity
 `INDEX` values are required, unique, stable source-record identifiers. Compound
 names may be bare names or semicolon-separated aliases, with the canonical name
 first. Chemical structures and identifiers are optional.
 
-If lineage validation is used, provide `data/curated/species_lineages.tsv` with
+If lineage validation is used, provide `data/database/species_lineages.tsv` with
 `BINOMIAL_NAME` and `CLADE1` through `CLADE8` columns. If manually curated
 sequences are used, FASTA headers must identify activity-table enzymes as
 described by `build_funczyme_database.py --help`.
@@ -27,34 +27,41 @@ described by `build_funczyme_database.py --help`.
 Run from the repository root:
 
 ```bash
-mkdir -p results/database
+mkdir -p data/database
 python code/database/build_funczyme_database.py \
-  --compound_file data/curated/compound_data.tsv \
-  --activity_file data/curated/activity_data.tsv \
-  --species_lineages data/curated/species_lineages.tsv \
-  --output_db results/database/funczymedb.json \
-  --output_fasta results/database/sequences.fa \
+  --compound_file data/database/compound_data.tsv \
+  --activity_file data/database/activity_data.tsv \
+  --species_lineages data/database/species_lineages.tsv \
+  --output_db data/database/funczymedb.json \
+  --output_fasta data/database/funczymedb.fa \
   --person AB
 ```
 
 In a Code Ocean reproducible run, the working directory is `/code`; use the
-same interface with capsule-relative paths:
+capsule data mount for inputs and the writable results mount for outputs:
 
 ```bash
 mkdir -p ../results/database
 python database/build_funczyme_database.py \
-  --compound_file ../data/curated/compound_data.tsv \
-  --activity_file ../data/curated/activity_data.tsv \
-  --species_lineages ../data/curated/species_lineages.tsv \
+  --compound_file ../data/database/compound_data.tsv \
+  --activity_file ../data/database/activity_data.tsv \
+  --species_lineages ../data/database/species_lineages.tsv \
   --output_db ../results/database/funczymedb.json \
-  --output_fasta ../results/database/sequences.fa \
+  --output_fasta ../results/database/funczymedb.fa \
   --person AB
 ```
 
+The example builds the curation JSON. To populate its FASTA, supply at least
+one sequence source. Manual FASTA headers must match the complete enzyme ID
+(typically `ENZYME_COMMON_NAME_GENBANK_PROT`, with alternative accessions or
+`NA` as fallbacks). Set `MANUAL_SEQUENCE` to 1 for manual entries. For a
+lineage-free build use `--skip_kingdom_check`.
+
 Add `--fetch_seqs --ncbi_email <email>` for NCBI sequence retrieval. Use
 `--seq_cache` to avoid refetching unchanged sequences, `--manual_fasta` for
-curated sequences, and `--merge_seqs` with a tracked merge log when duplicate
-sequence names require an irreproducible human choice.
+curated sequences, and `--merge_seqs` to merge identical proteins within the
+same curated `SPECIES`. Records without a species retain separate FASTA IDs.
+Keep the merge log to replay header choices on a later build.
 
 ## Maintenance utilities
 
@@ -73,4 +80,4 @@ blank lineage fields for manual curation.
 - Pin the environment and external reference-data versions.
 - Treat fetched databases and web services as changing external dependencies;
   freeze release inputs and reuse caches when reproducing a release.
-- Write generated database snapshots and FASTA files under `results/`.
+- Write generated database snapshots and FASTA files under `data/database/`.

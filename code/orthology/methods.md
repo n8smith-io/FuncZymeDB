@@ -1,45 +1,66 @@
-# Methods — FuncPred-OG
+# Build the orthogroup index and run FuncPred-OG
 
-## Purpose
+Start with an OrthoFinder wide `Orthogroups.tsv` and the corresponding
+reference protein FASTA. IDs in the table and FASTA must use the same unique
+first header tokens. To generate the table, put one proteome FASTA per species
+in a directory and run `orthofinder -f data/orthology/proteomes`. Copy the
+resulting `Orthogroups/Orthogroups.tsv` to the input path below and concatenate
+the matching reference sequences into `family_reference.fa`. Record the
+OrthoFinder version, proteome releases and commands for the instance.
 
-FuncPred-OG provides an interpretable orthology-based baseline and prediction
-route. OrthoFinder defines orthogroups over a family-wide sequence set. New
-queries are placed by their best MMseqs2 hit to that reference, and labels are
-transferred only from characterized members of the assigned orthogroup.
+## Place the characterized sequences
 
-## Build the orthology index
-
-Run OrthoFinder with characterized and uncharacterized family members together,
-using stable FASTA identifiers that match the FuncZymeDB enzyme identifiers.
-Then run from the repository root:
+Run from the repository root. This example uses outputs from the family screen.
 
 ```bash
 python code/orthology/build_orthology_database.py \
   --orthogroups data/orthology/Orthogroups.tsv \
-  --database results/database/funczymedb.json \
-  --output results/orthology/orthology.json \
-  --annotated-database results/database/funczymedb.orthology.json \
-  --person AB
+  --reference-fasta data/orthology/family_reference.fa \
+  --characterized-fasta data/database/funczymedb.pfam.fa \
+  --database data/database/funczymedb.pfam.json \
+  --output data/orthology/orthology.json \
+  --annotated-database data/database/funczymedb.pfam.og.json --person AB
 ```
 
-The OrthoFinder command, version, input FASTA files, and parameters are part of
-the instance's scientific methods and must be recorded alongside its results.
+Exact reference members retain their OrthoFinder assignment. MMseqs2 places
+other characterized proteins by best bit score, then E-value and target ID.
+The index records per-sequence evidence and distinguishes a missing hit from
+a best reference hit without an assigned group. Both abstain. Multiple enzyme
+records sharing a FASTA ID receive the same assignment and count as one
+sequence for transfer. Use canonical FASTA IDs for the substrate label table.
 
-## Predict
+If OrthoFinder already included the characterized proteins, omit both FASTA
+arguments to use direct identifier matches. An instance with its own membership
+rule can supply the original database and its accepted characterized FASTA.
+
+## Predict for queries
 
 ```bash
 python code/orthology/predict_with_funcpred_og.py \
   --query-fasta data/prediction/query.fa \
   --reference-fasta data/orthology/family_reference.fa \
-  --orthology results/orthology/orthology.json \
-  --labels data/curated/substrate_labels.tsv \
+  --orthology data/orthology/orthology.json \
+  --labels data/database/substrate_labels.tsv \
+  --query-membership results/query_family/membership.tsv \
+  --characterized-fasta data/database/funczymedb.pfam.fa \
   --output results/prediction/funcpred_og.tsv
 ```
 
-The output reports the assigned orthogroup, best reference hit, percent
-identity, number of characterized observations, label support fraction, and
-prediction. Queries with no characterized labels in their assigned group
-remain explicit abstentions.
+The main table reports the placed group, label support fraction, number of
+observed sequences and the best reference hit. A query's own identifier is
+excluded from label evidence. For a held-out evaluation, supply only labels
+from the training groups. The optional query membership table adds the family
+call to each result, including queries below the profile threshold.
 
-Use leakage-resistant withheld groups when evaluating this transfer method.
-Never count a query's own label as transfer evidence.
+With `--characterized-fasta`, the adjacent `.neighbors.tsv` reports same-group
+characterized hits and any higher-identity alternatives. A query without
+same-group hits receives its highest-identity labeled neighbor when available.
+The status distinguishes unrestricted neighbors from same-group evidence.
+Join `characterized_hit` to the labels table to inspect the observations.
+
+Both stages use the same MMseqs2 search settings, including 80% bidirectional
+coverage by default. Set `--coverage` consistently when changing that cutoff.
+To replay saved searches, supply `--search-results` for reference placement or
+`--characterized-search-results` for query neighbors. The headerless TSV
+columns are query ID, target ID, percent identity (0–100), alignment length,
+E-value and bit score. Retain the search settings with any reused results.

@@ -8,21 +8,35 @@ This repository is intentionally family-neutral. It contains runnable tools
 for database construction, orthology-based prediction (FuncPred-OG), and
 protein-language-model prediction (FuncPred-AI), together with empty input
 tables and workflow contracts. It contains no biological records, trained
-models, family-membership rules, publication figures, or analysis results.
+models, family profiles, publication figures, or analysis results.
+
+The working tables, database JSON and protein FASTA live together in
+`data/database/`. A full build produces `funczymedb.json`,
+`funczymedb.pfam.json` and `funczymedb.pfam.og.json` there. The last
+snapshot includes both family membership and orthogroup assignments.
 
 ## Start a new instance
 
 Create a new repository with GitHub's **Use this template** button. In the new
 repository:
 
-1. Replace the placeholder values in `environment/instance.yaml`.
-2. Add curated records to copies of the tables in `data/templates/`.
-3. Define and document a reproducible protein-family membership rule.
-4. Define family-appropriate substrate tasks in `substrate_labels.tsv`.
-5. Run or adapt the supplied orthology and model-training stages as needed.
-6. Add dependencies to `environment/environment.yml` and tests to `code/tests/`.
-7. Update this README with the instance's scope, setup, run order, data
-   provenance, maintainers, and citation information.
+1. Create the environment below. Record the family, membership rule, references
+   and maintainers in `environment/instance.yaml`. This file documents the
+   instance. The commands in each guide take explicit paths.
+2. Run `mkdir -p data/database && cp data/database/templates/*.tsv data/database/` in the
+   new checkout. Populate the curation tables and supply a sequence source.
+   [Build the database and FASTA](code/database/methods.md).
+3. [Screen the FASTA for family membership](code/family_membership/methods.md)
+   with your own profile and threshold, or supply an accepted FASTA from your
+   family's documented rule.
+4. Define observed positive and negative substrate labels using accepted FASTA
+   IDs. [Build the orthogroup index](code/orthology/methods.md) using a reference
+   for the new family. The same guide covers query placement and label transfer.
+5. [Embed the proteins, evaluate and deploy logistic regression](code/machine_learning/methods.md).
+   The guide includes group construction, calibration and commands for scoring
+   a new FASTA.
+6. Run `python -m pytest -q code/tests`. Update the instance README with the
+   input provenance, exact commands, evaluation results and citation.
 
 Do not commit generated results, model caches, downloaded databases, secrets,
 or machine-specific paths. See `data/README.md` and `.gitignore` for the default
@@ -52,7 +66,8 @@ workflows, not requirements for using the database.
 
 ```text
 code/            workflow code and tests
-data/templates/  tracked, empty curation-table templates
+data/database/   activity and compound tables, database JSON and protein FASTA
+data/database/templates/  empty starter tables
 data/            curated inputs and ignored generated intermediates
 docs/            tracked design and reproducibility documentation
 environment/     instance configuration and environment specification
@@ -62,7 +77,7 @@ scratch/         exploratory and large intermediate work
 ```
 
 The top-level scientific directories follow the Code Ocean capsule model. Keep
-source and tests in `code/`, inputs in `data/`, reproducible outputs in
+source and tests in `code/`, inputs and database snapshots in `data/`, analysis outputs in
 `results/`, disposable work in `scratch/`, and dependency specifications in
 `environment/`.
 
@@ -77,6 +92,8 @@ source and tests in `code/`, inputs in `data/`, reproducible outputs in
   built database into a TSV.
 - `extend_species_lineages.py` adds missing species to a lineage table for
   subsequent manual curation.
+- `screen_family.py` applies an instance-supplied HMM and records accepted,
+  rejected and unscreened proteins.
 - `build_orthology_database.py` indexes OrthoFinder groups and annotates the
   characterized database; `predict_with_funcpred_og.py` performs auditable
   orthogroup-based label transfer.

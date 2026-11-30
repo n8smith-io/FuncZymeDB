@@ -7,14 +7,17 @@ dependencies:
   - python=3.11
   - pip
   - biopython=1.86
+  - hmmer=3.4
   - joblib=1.5
   - mmseqs2=18
   - numpy=1.26
-  - orthofinder
+  - orthofinder=3.2
   - pytorch=2.7
+  - torchvision=0.22
   - pyyaml
   - pytest=8.3
   - scikit-learn=1.6
+  - scipy=1.15
   - seqkit=2.10
   - pip:
       - esm==3.2.0

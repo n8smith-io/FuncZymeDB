@@ -55,5 +55,9 @@ data/models/
 *.safetensors
 
 # Curated inputs should be added deliberately. Keep empty templates tracked.
-!data/templates/
-!data/templates/**
+!data/database/templates/
+!data/database/templates/**
+
+# Locally built databases and sequence exports
+/data/database/funczymedb*.json
+/data/database/funczymedb*.fa

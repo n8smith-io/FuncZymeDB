@@ -52,3 +52,78 @@ def test_group_aware_training_produces_deployable_predictions():
     assert len(out_of_fold) == len(ids)
     assert len(rows) == len(ids)
     assert {row["task"] for row in rows} == {"activity"}
+
+
+def test_union_uses_unlabeled_bridges_and_preserves_curated_groups(tmp_path):
+    from evaluation_groups import union_groups
+    import json
+    import pytest
+
+    ids = ["a", "bridge", "b", "c", "other"]
+    clusters = tmp_path / "clusters.tsv"
+    clusters.write_text("a\ta\na\tbridge\nb\tb\nc\tc\nother\tother\n")
+    orthology = tmp_path / "og.json"
+    orthology.write_text(json.dumps({"member_to_orthogroup": {"bridge": "OG", "b": "OG"}}))
+    groups = union_groups(ids, {"b": "curated", "c": "curated"}, clusters, orthology)
+    assert groups["a"] == groups["b"] == groups["c"] == groups["bridge"]
+    assert groups["other"] != groups["a"]
+    with pytest.raises(ValueError, match="absent from clusters"):
+        union_groups(ids + ["unknown"], {}, clusters, orthology)
+
+
+def test_deployment_uses_matched_oof_decisions_and_reports_sparse_labels():
+    from scipy.special import expit
+    from train_funcpred_ai_models import numeric_models, platt_map
+
+    ids = [f"s{i}" for i in range(12)]
+    y = np.arange(12) % 2
+    x = np.column_stack((y * 500, np.arange(12), np.ones(12)))
+    groups = {sid: str(i // 2) for i, sid in enumerate(ids)}
+    tasks = {("substrate", "observed"): dict(zip(ids, y)),
+             ("substrate", "rare"): {ids[0]: 1, ids[3]: 0, ids[6]: 0}}
+    models, metrics, oof = fit_models(ids, x, tasks, groups, folds=2, seed=42,
+                                      leave_one_group_out=True)
+    assert [m["status"] for m in metrics] == ["deployed", "insufficient_training_classes"]
+    decisions = np.asarray([r["decision_score"] for r in oof])
+    node, = numeric_models(models, metrics, x)
+    np.testing.assert_allclose([node["platt_slope"], node["platt_intercept"]], platt_map(decisions, y))
+    fold = np.array([r["fold"] for r in oof])
+    assert len(set(fold)) == 6
+    for group in set(fold):
+        test = fold == group
+        slope, intercept = platt_map(decisions[~test], y[~test])
+        actual = np.array([r["cross_fitted_score"] for r in oof])
+        np.testing.assert_allclose(actual[test], expit(slope * decisions[test] + intercept))
+    bundle = {"schema_version": 2, "feature_count": 3, "nodes": [node]}
+    rows = predict(bundle, ids, x)
+    expected = models["substrate", "observed"].decision_function(x)
+    np.testing.assert_allclose([float(row["score"]) for row in rows],
+                               expit(node["platt_slope"] * expected + node["platt_intercept"]))
+    assert all(row["predicted"] == "" for row in rows)
+    assert [row["predicted"] for row in predict(bundle, ids, x, threshold=0.5)] == y.tolist()
+
+
+def test_predictor_rejects_same_width_different_layer(tmp_path):
+    import json
+    import subprocess
+
+    path = tmp_path / "query.npz"
+    save_embeddings(path, ["s"], np.ones((1, 4)), "esmc_600m:layer=31")
+    bundle = tmp_path / "weights.json"
+    bundle.write_text(json.dumps({"schema_version": 2, "feature_count": 4, "nodes": [],
+                                  "embedding_model": "esmc_600m:layer=33"}))
+    result = subprocess.run([sys.executable, str(ML_DIR / "predict_with_funcpred_ai.py"),
+                             "--embeddings", str(path), "--models", str(bundle),
+                             "--output", str(tmp_path / "out.tsv")], capture_output=True, text=True)
+    assert result.returncode and "does not match" in result.stderr
+
+
+def test_group_bootstrap_draws_whole_groups():
+    from train_funcpred_ai_models import group_intervals
+
+    # Each group contains just one class. Every two-class draw from two groups
+    # contains both groups exactly once and therefore has the same ranking.
+    result = group_intervals(np.array([0, 2, 1, 3]), np.array([0, 0, 1, 1]),
+                             ["a", "a", "b", "b"], 40, 42)
+    assert 0 < result["valid_two_class_draws"] < 40
+    assert result["roc_auc"] == [0.75, 0.75]

@@ -1,8 +1,9 @@
 # Code layout
 
-The template includes three family-neutral, independently runnable stages:
+The template includes four family-neutral, independently runnable stages:
 
 - `database/` builds and maintains FuncZymeDB;
+- `family_membership/` screens proteins against an instance-supplied HMM;
 - `orthology/` builds the orthogroup index and runs FuncPred-OG;
 - `machine_learning/` embeds proteins, trains models, and runs FuncPred-AI.
 
@@ -10,7 +11,7 @@ The template includes three family-neutral, independently runnable stages:
 descriptive snake-case script names over acronyms or numbered filenames unless
 a directory is an explicitly ordered pipeline.
 
-An instance may add stages such as `family_membership`, `structure`, or
+An instance may add stages such as `structure` or
 `phylogeny`. Publication-specific figures should remain outside the reusable
 template.
 
@@ -23,5 +24,5 @@ Each implemented stage should include adjacent documentation that records:
 - an exact command runnable from the repository root;
 - tests or validation checks.
 
-Scripts should read from `data/`, write generated artifacts to `results/` or
-ignored data subdirectories, and avoid machine-specific absolute paths.
+Use `data/database/` for the working tables, database snapshots and protein
+FASTA. Write analysis reports to `results/` and temporary work to `scratch/`.
