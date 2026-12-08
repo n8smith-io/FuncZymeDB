@@ -1,0 +1,7 @@
+INDEX	SPECIES	KINGDOM	ENZYME_COMMON_NAME	MANUAL_SEQUENCE	SUBSTRATE
+example-1	Example one	Example	Toy1	1	A
+example-2	Example two	Example	Toy2	1	B
+example-3	Example one	Example	Toy3	1	B
+example-4	Example two	Example	Toy4	1	C
+example-5	Example one	Example	Toy5	1	C
+example-6	Example two	Example	Toy6	1	A

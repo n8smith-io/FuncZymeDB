@@ -1,0 +1,4 @@
+ROW_ID	COMPOUND_NAME	SMILES
+compound-A	A;ethanol	CCO
+compound-B	B;glycerol	OCC(O)CO
+compound-C	C;trans-cinnamic acid	O=C(O)/C=C/c1ccccc1

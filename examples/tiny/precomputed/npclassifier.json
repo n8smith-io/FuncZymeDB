@@ -1,0 +1,46 @@
+{
+  "compounds": {
+    "A": {
+      "canonical_name": "A",
+      "smiles": "CCO",
+      "npclassifier": {
+        "class_results": [
+          "Fatty alcohols"
+        ],
+        "superclass_results": [
+          "Fatty acyls"
+        ],
+        "pathway_results": [
+          "Fatty acids"
+        ],
+        "isglycoside": false
+      }
+    },
+    "B": {
+      "canonical_name": "B",
+      "smiles": "OCC(O)CO",
+      "npclassifier": {
+        "class_results": [],
+        "superclass_results": [],
+        "pathway_results": [],
+        "isglycoside": false
+      }
+    },
+    "C": {
+      "canonical_name": "C",
+      "smiles": "O=C(O)/C=C/c1ccccc1",
+      "npclassifier": {
+        "class_results": [
+          "Cinnamic acids and derivatives"
+        ],
+        "superclass_results": [
+          "Phenylpropanoids (C6-C3)"
+        ],
+        "pathway_results": [
+          "Shikimates and Phenylpropanoids"
+        ],
+        "isglycoside": false
+      }
+    }
+  }
+}

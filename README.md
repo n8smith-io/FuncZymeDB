@@ -10,6 +10,38 @@ predict activity for other family members.
 example for BAHD acyltransferases, with the curated records, analyses and figures
 that support the manuscript.
 
+## Run the tiny offline example
+
+With the [project environment](environment/environment.yml) active, run this
+command from the repository root.
+
+```bash
+bash examples/tiny/run.sh
+```
+
+The script builds a database from six synthetic 32-residue proteins and scores
+three queries for labels A, B and C. Open `results/tiny/funcpred_og.tsv` and
+`results/tiny/funcpred_ai.tsv` to compare the nine scores from each method.
+Pass a directory as the first argument to write the results elsewhere.
+
+The [example inputs](examples/tiny/inputs) include the local sequences,
+activity and compound records, labels and a hand-written OrthoFinder-format
+table. The compound table supplies SMILES for ethanol (A), glycerol (B) and
+trans-cinnamic acid (C). The builder imports saved NPClassifier annotations
+for these structures. The substrate observations are synthetic.
+
+All six proteins are accepted members of the example family.
+FuncPred-OG searches the FASTA produced by the build with MMseqs2.
+FuncPred-AI trains on [precomputed ESMC-600M embeddings](examples/tiny/precomputed)
+and holds out one orthogroup at a time. The two NPZ files were generated
+with `esm==3.2.0` on CPU. Each protein has 1,152 features averaged over its
+residues. To regenerate them from the FASTAs, run
+`REGENERATE_EMBEDDINGS=1 bash examples/tiny/run.sh`. That run requires the
+ESMC-600M weights, which the model loader downloads if needed.
+
+For `query_1`, one of the two members of OG1 is positive for A, giving
+an OG score of 0.5. The AI model ranks A highest for that query.
+
 ## Start a family database
 
 1. Create a repository with **Use this template** and clone your new repository.

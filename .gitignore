@@ -48,6 +48,8 @@ data/models/
 *.h5
 *.hdf5
 *.npz
+!/examples/tiny/precomputed/characterized.npz
+!/examples/tiny/precomputed/queries.npz
 *.npy
 *.pkl
 *.pt
