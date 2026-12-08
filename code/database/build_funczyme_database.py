@@ -1366,40 +1366,17 @@ def parse_merge_log(log_file: str) -> Dict[str, str]:
     """
     manual = {}
     with open(log_file, "r") as f:
-        entry_lines = []
-        for line in f:
-            line = line.rstrip("\n")
-            if line == "":
-                # process block
-                choices = None
-                chosen = None
-                for l in entry_lines:
-                    if l.strip().startswith("Choices:"):
-                        choices = [h.strip() for h in l.split("Choices:")[1].split(",")]
-                    if l.strip().startswith("Chosen:"):
-                        chosen = l.split("Chosen:")[1].strip()
-                if choices and chosen:
-                    # Sort choices to match choose_best_header
-                    sorted_choices = sort_headers(choices)
-                    key = "|".join(sorted_choices)
-                    manual[key] = chosen
-                entry_lines = []
-            else:
-                entry_lines.append(line)
-        # process last block if no trailing blank line
-        if entry_lines:
+        for block in f.read().split("\n\n"):
             choices = None
             chosen = None
-            for l in entry_lines:
-                if l.strip().startswith("Choices:"):
-                    choices = [h.strip() for h in l.split("Choices:")[1].split(",")]
-                if l.strip().startswith("Chosen:"):
-                    chosen = l.split("Chosen:")[1].strip()
+            for line in block.splitlines():
+                line = line.strip()
+                if line.startswith("Choices:"):
+                    choices = [h.strip() for h in line.split("Choices:", 1)[1].split(",")]
+                elif line.startswith("Chosen:"):
+                    chosen = line.split("Chosen:", 1)[1].strip()
             if choices and chosen:
-                # Sort choices to match choose_best_header
-                sorted_choices = sort_headers(choices)
-                key = "|".join(sorted_choices)
-                manual[key] = chosen
+                manual["|".join(sort_headers(choices))] = chosen
     return manual
 
 def process_lines(lines: List[str], manual_merge_dict: Dict[str, str] = None,

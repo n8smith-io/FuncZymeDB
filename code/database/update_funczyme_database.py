@@ -96,14 +96,7 @@ def write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
 
 
 def ordered_unique(values: Iterable[str]) -> List[str]:
-    seen: Set[str] = set()
-    out: List[str] = []
-    for value in values:
-        if value in seen:
-            continue
-        seen.add(value)
-        out.append(value)
-    return out
+    return list(dict.fromkeys(values))
 
 
 def sorted_unique(values: Iterable[str]) -> List[str]:
@@ -216,82 +209,11 @@ def parse_activity_tokens(raw_value: str) -> List[str]:
     return [token for token in tokens if token]
 
 
-def template_from_annotated_token(token: str) -> Optional[Dict[str, Any]]:
-    parts = [sanitize_string(part, default="") for part in token.split("|")]
-    if len(parts) != 4:
-        return None
-    name = sanitize_string(parts[0])
-    if name == NA:
-        return None
-    return {
-        "canonical_name": name,
-        "alternative_names": [name],
-        "inchi_key": sanitize_string(parts[2]),
-        "pubchem_id": normalize_pubchem(parts[1]),
-        "chebi_id": normalize_chebi(parts[3]),
-        "smiles": NA,
-        "aromatic": False,
-        "aliphatic": False,
-        "is_donor": False,
-        "is_acceptor": False,
-        "is_product": False,
-        "compound_notes": NA,
-        "verified_by": NA,
-        "npclassifier": {},
-    }
-
-
-def merge_template_with_annotation(
-    template: Dict[str, Any],
-    annotated: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    merged = copy.deepcopy(template)
-    if not annotated:
-        return merged
-    merged["alternative_names"] = sorted_unique(
-        list(merged.get("alternative_names") or []) + list(annotated.get("alternative_names") or [])
-    )
-    for field in ("inchi_key", "pubchem_id", "chebi_id", "smiles"):
-        if sanitize_string(str(merged.get(field, NA))) == NA:
-            merged[field] = annotated.get(field, NA)
-    return merged
-
-
-def resolve_token_template(
-    token: str,
-    compound_templates: Dict[str, Dict[str, Any]],
-    update_alias_lookup: Dict[str, str],
-    db_alias_lookup: Dict[str, str],
-    db_compounds: Dict[str, Dict[str, Any]],
-) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[str]]:
-    if token == NA:
-        return NA, None, None
-
-    annotated_template = template_from_annotated_token(token)
-    candidate_name = None
-    if annotated_template:
-        candidate_name = normalize_name(annotated_template["canonical_name"])
-    else:
-        candidate_name = normalize_name(token)
-
-    if candidate_name in update_alias_lookup:
-        canonical = update_alias_lookup[candidate_name]
-        template = merge_template_with_annotation(
-            compound_templates[canonical],
-            annotated_template,
-        )
-        return canonical, template, None
-
-    if candidate_name in db_alias_lookup:
-        db_key = db_alias_lookup[candidate_name]
-        canonical = db_compounds[db_key].get("canonical_name") or db_key
-        return canonical, None, None
-
-    if annotated_template:
-        canonical = annotated_template["canonical_name"]
-        return canonical, annotated_template, None
-
-    return None, None, token
+def token_name(token: str) -> str:
+    parts = token.split("|")
+    if len(parts) == 4 and sanitize_string(parts[0]) != NA:
+        return sanitize_string(parts[0])
+    return token
 
 
 def diff_fields(before: Optional[Dict[str, Any]], after: Optional[Dict[str, Any]], fields: Sequence[str]) -> Dict[str, Dict[str, Any]]:
@@ -360,17 +282,6 @@ def compound_before_after(
     return existing_key, before, after
 
 
-def token_matches_candidate(token: str, candidate_names: Set[str]) -> bool:
-    if token == NA:
-        return False
-    annotated = template_from_annotated_token(token)
-    if annotated:
-        token_name = normalize_name(annotated["canonical_name"])
-    else:
-        token_name = normalize_name(token)
-    return token_name in candidate_names
-
-
 def canonicalize_existing_values(
     values: Sequence[str],
     canonical: str,
@@ -392,14 +303,13 @@ def build_reaction_change(
     canonical: str,
     candidate_names: Set[str],
     replacement_names: Set[str],
-) -> Tuple[Optional[Dict[str, Any]], Set[str], List[str]]:
+) -> Tuple[Optional[Dict[str, Any]], bool]:
     row_index = get_sanitized_value(activity_row, "INDEX")
     current = db["reactions"].get(row_index)
     if current is None:
-        return None, set(), []
+        return None, False
 
-    unresolved_tokens: List[str] = []
-    referenced_canonicals: Set[str] = set()
+    referenced = False
 
     proposed = copy.deepcopy(current)
     changed = False
@@ -407,27 +317,14 @@ def build_reaction_change(
     for tsv_col, json_col in ROLE_COLUMN_MAP.items():
         tokens = parse_activity_tokens(activity_row.get(tsv_col, NA))
         current_values = list(current.get(json_col) or [])
-        if tokens == [NA] or not tokens:
-            proposed[json_col] = canonicalize_existing_values(current_values, canonical, replacement_names)
-            if proposed[json_col] != current_values:
-                changed = True
-            continue
-
         proposed_values = canonicalize_existing_values(current_values, canonical, replacement_names)
-        matched_token = False
-        for token in tokens:
-            if token_matches_candidate(token, candidate_names):
-                matched_token = True
-                referenced_canonicals.add(canonical)
-        if matched_token and canonical not in proposed_values:
-            proposed_values.append(canonical)
-
-        proposed_values = ordered_unique(proposed_values)
-        if proposed_values != current_values:
-            proposed[json_col] = proposed_values
-            changed = True
-        else:
-            proposed[json_col] = current_values
+        if any(token != NA and normalize_name(token_name(token)) in candidate_names
+               for token in tokens):
+            referenced = True
+            if canonical not in proposed_values:
+                proposed_values.append(canonical)
+        proposed[json_col] = proposed_values
+        changed |= proposed_values != current_values
 
     if changed:
         participant_set: Set[str] = set()
@@ -442,7 +339,7 @@ def build_reaction_change(
 
     diff = diff_fields(current, proposed, REACTION_DIFF_FIELDS)
     if not diff:
-        return None, referenced_canonicals, unresolved_tokens
+        return None, referenced
 
     return {
         "row_index": row_index,
@@ -450,18 +347,7 @@ def build_reaction_change(
         "before": current,
         "after": proposed,
         "diff": diff,
-    }, referenced_canonicals, unresolved_tokens
-
-
-def recompute_associated_compounds(db: Dict[str, Any], enzyme_id: str) -> List[str]:
-    compounds: List[str] = []
-    for reaction_id in db["enzymes"][enzyme_id].get("reactions") or []:
-        reaction = db["reactions"].get(reaction_id)
-        if not reaction:
-            continue
-        for json_col in ROLE_COLUMN_MAP.values():
-            compounds.extend(reaction.get(json_col) or [])
-    return ordered_unique(name for name in compounds if name)
+    }, referenced
 
 
 def build_enzyme_change(
@@ -506,7 +392,6 @@ def print_compound_preview(
     reaction_changes: List[Dict[str, Any]],
     enzyme_changes: List[Dict[str, Any]],
     npclassifier_needed: bool,
-    unresolved_tokens: List[str],
 ) -> None:
     action = "create" if compound_change["before"] is None else "update"
     rename_note = ""
@@ -545,9 +430,6 @@ def print_compound_preview(
         print("NPClassifier: will fetch after approval")
     else:
         print("NPClassifier: no fetch needed")
-
-    if unresolved_tokens:
-        print(f"Unresolved activity tokens retained as-is: {json.dumps(sorted_unique(unresolved_tokens))}")
 
 
 def prompt_for_approval(canonical: str) -> str:
@@ -598,6 +480,7 @@ def find_candidate_compounds(
     update_alias_lookup: Dict[str, str],
 ) -> Dict[str, List[Dict[str, str]]]:
     candidates: Dict[str, List[Dict[str, str]]] = defaultdict(list)
+    db_alias_lookup = build_db_compound_alias_lookup(db["compounds"])
     with activity_path.open("r", newline="", encoding="utf-8-sig", errors="replace") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         for row in reader:
@@ -607,19 +490,19 @@ def find_candidate_compounds(
             row_canonicals: Set[str] = set()
             for tsv_col in ROLE_COLUMN_MAP.keys():
                 for token in parse_activity_tokens(row.get(tsv_col, NA)):
-                    canonical, _template, _unresolved = resolve_token_template(
-                        token,
-                        compound_templates,
-                        update_alias_lookup,
-                        build_db_compound_alias_lookup(db["compounds"]),
-                        db["compounds"],
-                    )
+                    raw_name = token_name(token)
+                    name = normalize_name(raw_name)
+                    canonical = NA if token == NA else update_alias_lookup.get(name)
+                    if canonical is None and name in db_alias_lookup:
+                        key = db_alias_lookup[name]
+                        canonical = db["compounds"][key].get("canonical_name") or key
+                    if canonical is None and raw_name != token:
+                        canonical = raw_name
                     if canonical and canonical in compound_templates:
                         row_canonicals.add(canonical)
             for canonical in row_canonicals:
                 candidates[canonical].append(row)
 
-    db_alias_lookup = build_db_compound_alias_lookup(db["compounds"])
     for canonical, template in compound_templates.items():
         if canonical in candidates:
             continue
@@ -673,7 +556,8 @@ def append_log_entry(
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Incrementally update an existing enzyme/compound DB JSON from updated TSVs."
+        description="Incrementally update an existing enzyme/compound DB JSON from updated TSVs.",
+        epilog="For lineage tables, run %(prog)s extend-lineages --help."
     )
     parser.add_argument("--db_json", type=Path, required=True, help="Existing DB JSON to update.")
     parser.add_argument(
@@ -703,7 +587,44 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def extend_lineages(argv: List[str]) -> None:
+    parser = argparse.ArgumentParser(
+        prog="update_funczyme_database.py extend-lineages",
+        description="Add missing species to a lineage table.",
+    )
+    parser.add_argument("--tsv", "-t", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--activity_tsv", type=Path, help="Activity table with a SPECIES column.")
+    source.add_argument("--unique", "-u", type=Path, help="Species names, one per line.")
+    parser.add_argument("--output", "-o", type=Path)
+    args = parser.parse_args(argv)
+
+    with args.tsv.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        fields = reader.fieldnames
+        rows = list(reader)
+    species_column = "BINOMIAL_NAME" if "BINOMIAL_NAME" in fields else "SPECIES"
+    if args.activity_tsv:
+        with args.activity_tsv.open(newline="", encoding="utf-8-sig") as handle:
+            species = [row["SPECIES"] for row in csv.DictReader(handle, delimiter="\t")]
+    else:
+        species = args.unique.read_text().splitlines()
+    existing = {row[species_column].strip() for row in rows}
+    missing = [name for name in dict.fromkeys(name.strip() for name in species)
+               if name not in existing and name not in {"", NA}]
+    rows.extend({species_column: name} for name in missing)
+    output = args.output or args.tsv.with_suffix(".updated.tsv")
+    with output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Appended {len(missing)} species. Wrote {output}.")
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["extend-lineages"]:
+        extend_lineages(sys.argv[2:])
+        return
     parser = build_arg_parser()
     args = parser.parse_args()
     args.output_json = args.output_json or args.db_json
@@ -737,7 +658,6 @@ def main() -> None:
                 "The following --compound_name values were not found in the update TSV: "
                 + ", ".join(missing_names)
             )
-        requested_set = set(requested_canonicals)
         candidate_rows = {
             canonical: candidate_rows.get(canonical, [])
             for canonical in requested_canonicals
@@ -760,24 +680,21 @@ def main() -> None:
             normalize_name(canonical),
             *(normalize_name(name) for name in template.get("alternative_names") or []),
         }
-        db_alias_lookup = build_db_compound_alias_lookup(db["compounds"])
-        compound_change_key, compound_before, _compound_after = compound_before_after(db, canonical, template)
+        compound_change_key, _, _ = compound_before_after(db, canonical, template)
         replacement_names = set(candidate_names)
         if compound_change_key:
             replacement_names.add(normalize_name(compound_change_key))
 
         reaction_changes: List[Dict[str, Any]] = []
-        unresolved_tokens: List[str] = []
-        for activity_row in candidate_rows.get(canonical, []):
-            reaction_change, referenced_canonicals, row_unresolved = build_reaction_change(
+        for activity_row in candidate_rows[canonical]:
+            reaction_change, referenced = build_reaction_change(
                 db,
                 activity_row,
                 canonical,
                 candidate_names,
                 replacement_names,
             )
-            unresolved_tokens.extend(row_unresolved)
-            if reaction_change and canonical in referenced_canonicals:
+            if reaction_change and referenced:
                 reaction_changes.append(reaction_change)
 
         affected_row_indices = [change["row_index"] for change in reaction_changes]
@@ -818,7 +735,6 @@ def main() -> None:
             reaction_changes,
             enzyme_changes,
             npclassifier_needed=npclassifier_needed,
-            unresolved_tokens=unresolved_tokens,
         )
 
         if apply_all_remaining:
@@ -880,7 +796,7 @@ def main() -> None:
                 for change in reaction_changes
             ],
             "enzyme_updates": applied_enzyme_logs,
-            "unresolved_activity_tokens": sorted_unique(unresolved_tokens),
+            "unresolved_activity_tokens": [],
         })
 
     append_log_entry(db, args, approved_logs, skipped_packages)

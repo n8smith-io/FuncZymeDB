@@ -59,9 +59,21 @@ to a sequence or substrate label.
 For a small compound correction, edit the source tables and use
 `update_funczyme_database.py` to preview and approve changes to the JSON.
 Use `export_compound_classifications.py` to export compound classifications
-from a build. Both utilities accept `--help`. The lineage helper
-`extend_species_lineages.py` expects a `SPECIES` column. For the supplied
-`BINOMIAL_NAME` table, add species directly.
+from a build. Both utilities accept `--help`.
+
+To prepare the lineage table for manual curation, append species from the
+activity table using the updater.
+
+```bash
+python code/database/update_funczyme_database.py extend-lineages \
+  --tsv data/database/species_lineages.tsv \
+  --activity_tsv data/database/activity_data.tsv
+```
+
+Review `data/database/species_lineages.updated.tsv`, fill in the blank
+clades and use it for lineage validation. To supply a list of species
+instead, replace `--activity_tsv` with `--unique` and the path to a
+text file containing one species per line.
 
 Keep the source tables, sequence versions and merge choices with your
 release. Compound structure annotations can come from the NPClassifier web

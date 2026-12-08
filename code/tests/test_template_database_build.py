@@ -125,3 +125,19 @@ def test_duplicate_merging_uses_curated_species_independently_of_header_prefix()
     assert len(merged) == 4
     assert aliases == {"same_1": "same_1", "other_id_3": "same_1", "same_2": "same_2",
                        "same_4": "same_4", "same_5": "same_5"}
+
+
+def test_extend_lineages_preserves_curated_rows(tmp_path):
+    lineages = tmp_path / "species_lineages.tsv"
+    lineages.write_text("BINOMIAL_NAME\tCLADE1\nGenus one\tclade\n")
+    activity = tmp_path / "activity.tsv"
+    activity.write_text("SPECIES\nGenus one\nGenus two\nGenus two\nNA\n")
+    subprocess.run([
+        sys.executable, str(DATABASE_DIR / "update_funczyme_database.py"),
+        "extend-lineages", "--tsv", str(lineages), "--activity_tsv", str(activity),
+    ], check=True)
+    with lineages.with_suffix(".updated.tsv").open() as handle:
+        assert list(csv.DictReader(handle, delimiter="\t")) == [
+            {"BINOMIAL_NAME": "Genus one", "CLADE1": "clade"},
+            {"BINOMIAL_NAME": "Genus two", "CLADE1": ""},
+        ]
