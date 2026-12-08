@@ -58,8 +58,7 @@ to a sequence or substrate label.
 
 For a small compound correction, edit the source tables and use
 `update_funczyme_database.py` to preview and approve changes to the JSON.
-Use `export_compound_classifications.py` to export compound classifications
-from a build. Both utilities accept `--help`.
+Run the updater with `--help` for its options.
 
 To prepare the lineage table for manual curation, append species from the
 activity table using the updater.
