@@ -1,83 +1,73 @@
-# Methods — database construction
+# Build a family database
 
-## Purpose
+The builder reads the working copies of `activity_data.tsv` and
+`compound_data.tsv`. The JSON output links enzymes, reactions and compounds
+back to the source records. You can build it as soon as you have curated
+observations, even if you are still collecting protein sequences.
 
-The database stage converts curated activity and compound tables into a JSON
-database of enzymes, publication-specific reactions, compounds, identifiers,
-and provenance. It can also build the corresponding sequence FASTA.
+## First build
 
-The stage is family-neutral. `SUBSTRATE` is the universal reaction input;
-`DONOR`, `ACCEPTOR`, and `PRODUCT` are optional, non-exclusive roles used only
-when they fit the enzyme family.
-
-## Inputs
-
-Copy the empty tables from `data/database/templates/` to `data/database/`. Activity
-`INDEX` values are required, unique, stable source-record identifiers. Compound
-names may be bare names or semicolon-separated aliases, with the canonical name
-first. Chemical structures and identifiers are optional.
-
-If lineage validation is used, provide `data/database/species_lineages.tsv` with
-`BINOMIAL_NAME` and `CLADE1` through `CLADE8` columns. If manually curated
-sequences are used, FASTA headers must identify activity-table enzymes as
-described by `build_funczyme_database.py --help`.
-
-## Build
-
-Run from the repository root:
+Follow the [table guide](../../data/database/templates/README.md) to prepare
+your inputs. Run this command from the repository root, replacing `AB` with
+your initials or name. This first build skips lineage validation. To check
+lineages, fill in `species_lineages.tsv` and replace `--skip_kingdom_check`
+with `--species_lineages data/database/species_lineages.tsv`.
 
 ```bash
-mkdir -p data/database
 python code/database/build_funczyme_database.py \
   --compound_file data/database/compound_data.tsv \
   --activity_file data/database/activity_data.tsv \
-  --species_lineages data/database/species_lineages.tsv \
   --output_db data/database/funczymedb.json \
   --output_fasta data/database/funczymedb.fa \
+  --skip_kingdom_check \
   --person AB
 ```
 
-In a Code Ocean reproducible run, the working directory is `/code`; use the
-capsule data mount for inputs and the writable results mount for outputs:
+Open `data/database/funczymedb.json` and trace an enzyme back to the activity
+row and publication you entered. The build log identifies the inputs and
+person who ran the command. Review any unmatched compound names printed during
+the build against the names and aliases in your compound table. With
+header-only tables, expect empty enzyme, reaction and compound collections.
 
-```bash
-mkdir -p ../results/database
-python database/build_funczyme_database.py \
-  --compound_file ../data/database/compound_data.tsv \
-  --activity_file ../data/database/activity_data.tsv \
-  --species_lineages ../data/database/species_lineages.tsv \
-  --output_db ../results/database/funczymedb.json \
-  --output_fasta ../results/database/funczymedb.fa \
-  --person AB
-```
+## Include protein sequences
 
-The example builds the curation JSON. To populate its FASTA, supply at least
-one sequence source. Manual FASTA headers must match the complete enzyme ID
-(typically `ENZYME_COMMON_NAME_GENBANK_PROT`, with alternative accessions or
-`NA` as fallbacks). Set `MANUAL_SEQUENCE` to 1 for manual entries. For a
-lineage-free build use `--skip_kingdom_check`.
+The first-build command writes an empty FASTA. To populate it, add the
+appropriate options to the same command. The builder rewrites the output
+FASTA on each run, so keep source and cache files at separate paths.
 
-Add `--fetch_seqs --ncbi_email <email>` for NCBI sequence retrieval. Use
-`--seq_cache` to avoid refetching unchanged sequences, `--manual_fasta` for
-curated sequences, and `--merge_seqs` to merge identical proteins within the
-same curated `SPECIES`. Records without a species retain separate FASTA IDs.
-Keep the merge log to replay header choices on a later build.
+| Sequence source | What to add |
+| --- | --- |
+| GenBank protein accessions | Fill in `GENBANK_PROT` and add `--fetch_seqs --ncbi_email you@example.org` with your own email address. |
+| Manually curated proteins | Set `MANUAL_SEQUENCE` to `1` for the corresponding activity records and add `--manual_fasta data/database/manual_sequences.fa`. |
+| FASTA from a previous build | Add `--seq_cache path/to/previous.fa` to reuse known sequences. Combine with the GenBank options to fetch missing ones. |
 
-## Maintenance utilities
+For a manual FASTA, use the complete enzyme ID as the header, without a
+description. The builder joins `ENZYME_COMMON_NAME` and the first available
+accession with an underscore. It checks `GENBANK_PROT`, `SWISSPROT_ID`,
+`UNIPROT_ID`, `ALT_ID` and `GENBANK_NUC` in that order, and uses `NA` if
+all are blank. For example, a record with common name `Enz1` and no
+accession needs the header `>Enz1_NA`.
 
-Use `update_funczyme_database.py` for small, approval-driven curation fixes.
-It previews compound-centered change packages before modifying a copy of the
-database. Run each utility with `--help` for its complete interface.
+To merge identical proteins within the same curated species, add
+`--merge_seqs --merge_log data/database/sequence_merge.log`. Keep the log to
+reuse header choices on later builds. Records without a species retain
+separate FASTA IDs. Use the final `fasta_id` when matching a database record
+to a sequence or substrate label.
 
-`export_compound_classifications.py` exports cached compound classifications
-from a built database. `extend_species_lineages.py` appends missing species with
-blank lineage fields for manual curation.
+## Later updates
 
-## Reproducibility assumptions
+For a small compound correction, edit the source tables and use
+`update_funczyme_database.py` to preview and approve changes to the JSON.
+Use `export_compound_classifications.py` to export compound classifications
+from a build. Both utilities accept `--help`. The lineage helper
+`extend_species_lineages.py` expects a `SPECIES` column. For the supplied
+`BINOMIAL_NAME` table, add species directly.
 
-- Preserve curated tables and manual merge decisions as tracked inputs.
-- Record the responsible person and retain the database `log` block.
-- Pin the environment and external reference-data versions.
-- Treat fetched databases and web services as changing external dependencies;
-  freeze release inputs and reuse caches when reproducing a release.
-- Write generated database snapshots and FASTA files under `data/database/`.
+Keep the source tables, sequence versions and merge choices with your
+release. Compound structure annotations can come from the NPClassifier web
+service. To reuse annotations from an earlier build, pass its JSON with
+`--npclassifier_cache_db`.
+
+For a Code Ocean run starting in `/code`, invoke
+`database/build_funczyme_database.py`, read the tables from
+`../data/database/` and set the output paths under `../results/database/`.

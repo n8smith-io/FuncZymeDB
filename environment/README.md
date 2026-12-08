@@ -1,10 +1,23 @@
-# Environment
+# Set up a family project
 
-`environment.yml` defines the portable local environment and
-`instance.yaml` records the instance-level scientific configuration. Keep both
-in sync with the code and tests.
+From the repository root, create and activate the environment used in the
+workflow guides.
 
-Code Ocean represents the capsule image with files in this directory, commonly
-including a generated `Dockerfile` and optional `postInstall` script. Add those
-files when exporting or publishing a capsule; do not install dependencies at
-runtime from analysis scripts.
+```bash
+conda env create -f environment/environment.yml
+conda activate funczymedb
+```
+
+[environment.yml](environment.yml) lists the tools for building the database,
+screening family members and running both prediction methods. The sequence
+model used by FuncPred-AI loads its weights on first use. The examples run
+on CPU. A CUDA-enabled installation can also use a GPU.
+
+In [instance.yaml](instance.yaml), replace the placeholders with your family
+name, description, membership rule and reference. Add the maintainers and
+update the paths if your project uses a different layout. This file describes
+the project for readers. Pass the corresponding paths explicitly when you
+run the scripts.
+
+If you publish a Code Ocean capsule, keep its image definition and installation
+steps in this directory.

@@ -1,42 +1,49 @@
-# Curation table templates
+# Fill in the starter tables
 
-Copy these empty tab-separated tables into `data/database/` and populate them
-for the instance. Do not edit the templates in place.
+Copy the four tab-separated files into `data/database/` once when you start
+your project. Keep the headers and edit the working copies. Start with the
+activity and compound tables.
 
-## Activity records
+## Record an observation
 
-Each row in `activity_data.tsv` represents one publication-specific source
-record. Use a whitespace-free short `ENZYME_COMMON_NAME` and accession for
-sequence identifiers. Put the descriptive protein name in `ENZYME_FULL_NAME`.
-`INDEX` must be unique and stable. `SUBSTRATE` is the universal input;
-`ACCEPTOR`, `DONOR`, and `PRODUCT` are optional, non-exclusive roles. Multiple
-values are separated with semicolons. Record accession, evidence, acquisition,
-review, and curator provenance wherever available.
+In `activity_data.tsv`, give each source record its own row and a unique,
+stable `INDEX`. If two publications report on the same enzyme, keep both
+records. Enter the publication, the experimental evidence and the curator
+so a reader can trace each observation.
 
-`FAMILY_MEMBERSHIP_REFERENCE` and `FAMILY_MEMBERSHIP_CALL` record the evidence
-used to include a sequence in this instance. They do not prescribe a particular
-database or boundary method.
+Use a short `ENZYME_COMMON_NAME` without spaces and give the sequence
+accession when available. Put the descriptive name in `ENZYME_FULL_NAME`.
+List reaction inputs in `SUBSTRATE`. Use `DONOR`, `ACCEPTOR` and `PRODUCT`
+when those roles apply. Separate multiple compounds in a cell with semicolons.
+Use `FAMILY_MEMBERSHIP_REFERENCE` and `FAMILY_MEMBERSHIP_CALL` to record
+curated evidence about whether the protein belongs to the family.
 
-## Compound records
+## Match compound names
 
-`compound_data.tsv` standardizes canonical names and aliases. Chemical
-identifiers and structures are optional because not every substrate is a
-discrete small molecule. State how structures and aliases were verified.
+In `compound_data.tsv`, put the preferred name first in `COMPOUND_NAME`,
+followed by any aliases separated by semicolons. Use one of these names in
+the activity table so the builder can match observations across papers.
+Add chemical identifiers and verified structures when available. A name is
+enough for a substrate such as a polymer that has no small-molecule identifier.
 
-## Species lineages
+## Check species names
 
-For lineage validation, enter one `BINOMIAL_NAME` per species with its clades
-in the supplied `species_lineages.tsv`. The build checks that the activity
-record's `KINGDOM` occurs among the species' clades.
+For lineage validation, enter one `BINOMIAL_NAME` per species in
+`species_lineages.tsv` and fill in the relevant `CLADE1` through `CLADE8`
+columns. The builder checks that each activity record's `KINGDOM` appears
+among that species' clades. The [database guide](../../../code/database/methods.md)
+also covers building without this check.
 
-## Substrate labels
+## Label sequences for prediction
 
-`substrate_labels.tsv` is the explicit contract between curation and both
-FuncPred methods. Each row records a binary substrate observation for one
-sequence, task, and family-defined substrate label. Tasks may represent
-different substrate roles, ontology levels, or prediction endpoints. Both
-positive (`1`) and experimentally meaningful negative (`0`) observations must
-be explicit; do not silently convert missing or untested activities to zero.
-`evaluation_group` defines the unit kept together during cross-validation
-and can be combined with orthogroups and sequence clusters by the trainer.
-Use canonical FASTA IDs in this table, including after deduplication.
+Fill in `substrate_labels.tsv` only if you plan to use FuncPred-OG or
+FuncPred-AI. Define what counts as a positive or negative observation for
+your family. Use one row per sequence, task and label.
+
+| Column | What to enter |
+| --- | --- |
+| `sequence_id` | The protein's ID in the accepted FASTA. If several records share a sequence after merging, reconcile their observations under its final `fasta_id`. |
+| `task` | The question the assay addresses, such as substrate use or product formation. |
+| `label` | The compound or class you are scoring within that task. |
+| `value` | `1` for a positive observation or `0` for an experimentally supported negative. Omit the row when the pair was untested. |
+| `evaluation_group` | A shared name for sequences that should stay together when evaluating FuncPred-AI. A blank cell uses the sequence ID as its group. |
