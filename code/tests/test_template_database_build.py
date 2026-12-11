@@ -141,3 +141,18 @@ def test_extend_lineages_preserves_curated_rows(tmp_path):
             {"BINOMIAL_NAME": "Genus one", "CLADE1": "clade"},
             {"BINOMIAL_NAME": "Genus two", "CLADE1": ""},
         ]
+
+
+def test_compound_roles_can_be_nonexclusive():
+    compound = build.Compound("glucose", compound_type="DONOR/ACCEPTOR")
+
+    assert compound.is_donor
+    assert compound.is_acceptor
+    assert not compound.is_product
+
+    compound.update_role("product")
+    assert compound.is_product
+
+
+def test_compound_name_sanitization_preserves_chemical_unicode():
+    assert build.sanitize_string("  β-ionol (1→6)  ") == "β-ionol (1→6)"

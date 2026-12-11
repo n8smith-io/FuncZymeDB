@@ -65,7 +65,10 @@ an OG score of 0.5. The AI model ranks A highest for that query.
    and when to fill in the lineage and substrate label tables.
 4. [Build and check the database](code/database/methods.md). The build writes
    `data/database/funczymedb.json`. Supply sequences if you also want a
-   populated protein FASTA. If your goal is a curated database, you can stop here.
+   populated protein FASTA. For records with several possible sequences, the
+   [sequence review tables](code/database/methods.md#human-sequence-review-tables)
+   show the candidates and preserve curator decisions across builds. If your
+   goal is a curated database, you can stop here.
 
 ## Predict activity for new sequences
 

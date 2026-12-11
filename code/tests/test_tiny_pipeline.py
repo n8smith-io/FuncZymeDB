@@ -33,7 +33,10 @@ def test_tiny_pipeline(tmp_path):
                         "REGENERATE_EMBEDDINGS": "0"}, check=True)
 
     database = json.loads((out / "funczymedb.json").read_text())
-    assert set(database["enzymes"]) == {f"Toy{i}_NA" for i in range(1, 7)}
+    assert set(database["enzymes"]) == {
+        "Eone_Toy1_NA", "Etwo_Toy2_NA", "Eone_Toy3_NA",
+        "Etwo_Toy4_NA", "Eone_Toy5_NA", "Etwo_Toy6_NA",
+    }
     cache = json.loads((EXAMPLE / "precomputed" / "npclassifier.json").read_text())
     for label, smiles in zip("ABC", ("CCO", "OCC(O)CO", "O=C(O)/C=C/c1ccccc1")):
         compound = database["compounds"][label]
